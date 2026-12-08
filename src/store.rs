@@ -3391,8 +3391,14 @@ pub struct ImportReport {
     pub sources_read: Vec<String>,
 }
 
+/// Rows per transaction when importing another SQLite history file.
+const IMPORT_CHUNK_ROWS: usize = 500;
+
 /// Import / migrate message history from an existing SQLite database (`.db`/`.sqlite`),
 /// a JSON backup (`threads_cache.json` or export JSON), or a directory containing them (#9).
+///
+/// shortcut: only the SQLite-file path commits in chunks; a JSON backup (one transaction per
+/// file) or a Zalo PC table still holds the write lock throughout, chunk them if they get big.
 pub fn import_history_from_path(src: &std::path::Path, dst_db_path: &str) -> Result<ImportReport> {
     if !src.exists() {
         anyhow::bail!("Đường dẫn nguồn không tồn tại: {}", src.display());
@@ -3477,10 +3483,20 @@ pub fn import_history_from_path(src: &std::path::Path, dst_db_path: &str) -> Res
                         raw_json: row.get(8).unwrap_or_default(),
                     })
                 })?;
-                for r in rows {
+                for (i, r) in rows.enumerate() {
                     let sm = r?;
                     if dst.upsert_message(&sm)? {
                         m_cnt += 1;
+                    }
+                    // Commit in chunks: one transaction per file held the write lock for the
+                    // whole import, so every other writer (worker persist, drafts) timed out.
+                    // Upserts are idempotent, so a failed import can simply be run again.
+                    if (i + 1) % IMPORT_CHUNK_ROWS == 0 {
+                        dst.conn.execute_batch("COMMIT")?;
+                        // busy_timeout retries on a 1–100 ms back-off: without a pause the
+                        // lock is retaken before any waiting writer can get in.
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        dst.conn.execute_batch("BEGIN")?;
                     }
                 }
                 Ok((t_cnt, m_cnt))

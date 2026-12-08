@@ -1489,21 +1489,27 @@ impl ZaloGuiApp {
                 };
                 let pin_query_matched = self.check_search_query_matches_hidden_pin(&query);
                 // A query of 2+ chars skips the list cache, so the SQLite scan (tens of ms on a
-                // large history) ran every frame: run it once per query, off the UI thread.
+                // large history) ran every frame: run it off the UI thread instead.
                 if query.chars().count() < 2 || pin_query_matched {
                     // Forget the last query, so typing it again re-reads newer rows.
                     self.search_db_hits = Default::default();
-                } else if self.search_db_hits.0 != self.user_uin
-                    || self.search_db_hits.1 != self.search_query
-                    || self.search_db_dirty
-                {
-                    let (uin, q) = (self.user_uin.clone(), self.search_query.clone());
-                    if self.search_db_hits.0 != uin || self.search_db_hits.1 != q {
-                        self.search_db_hits = (uin.clone(), q.clone(), None);
+                } else {
+                    let new_query = self.search_db_hits.0 != self.user_uin
+                        || self.search_db_hits.1 != self.search_query;
+                    // Re-run a shown search every few seconds instead of tracking every event
+                    // that changes rows (sync, import, delete, recall); old hits stay meanwhile.
+                    // Also retries a search whose reply never came (its scan panicked).
+                    let stale =
+                        self.search_db_sent_at.elapsed() >= std::time::Duration::from_secs(2);
+                    if new_query || stale {
+                        let (uin, q) = (self.user_uin.clone(), self.search_query.clone());
+                        if new_query {
+                            self.search_db_hits = (uin.clone(), q.clone(), None);
+                        }
+                        self.search_db_sent_at = std::time::Instant::now();
+                        let tx = crate::gui::GuiTx::new(self.event_tx.clone(), ctx.clone());
+                        crate::gui::queue_db_search(uin, q, tx);
                     }
-                    self.search_db_dirty = false;
-                    let tx = crate::gui::GuiTx::new(self.event_tx.clone(), ctx.clone());
-                    crate::gui::queue_db_search(uin, q, tx);
                 }
                 let cache_key = (
                     query.clone(),
@@ -2976,7 +2982,41 @@ impl ZaloGuiApp {
                                 .insert(d_id.clone(), std::time::Instant::now());
                             self.group_note_save_retry_at.remove(d_id);
                             let tid = d_id.clone();
-                            self.queue_group_note_save(&tid);
+                            let uin = self.user_uin.clone();
+                            let draft =
+                                self.group_note_drafts.get(d_id).cloned().unwrap_or_default();
+                            let tx = self.event_tx.clone();
+                            std::thread::spawn(move || {
+                                let db = crate::store::db_path_for_account(&uin);
+                                let res = crate::store::MessageStore::open(&db).and_then(
+                                    |mut st| {
+                                        st.set_group_note(
+                                            &tid,
+                                            &draft,
+                                            chrono::Local::now().timestamp(),
+                                        )
+                                    },
+                                );
+                                match res {
+                                    Ok(()) => {
+                                        let saved_at = crate::clock::message_time(
+                                            chrono::Local::now().timestamp_millis(),
+                                        );
+                                        let _ = tx.send(crate::gui::GuiEvent::GroupNoteSaved {
+                                            thread_id: tid,
+                                            saved_at_label: format!("Đã lưu {saved_at}"),
+                                            error: None,
+                                        });
+                                    }
+                                    Err(e) => {
+                                        let _ = tx.send(crate::gui::GuiEvent::GroupNoteSaved {
+                                            thread_id: tid,
+                                            saved_at_label: String::new(),
+                                            error: Some(e.to_string()),
+                                        });
+                                    }
+                                }
+                            });
                         }
                     }
                 }

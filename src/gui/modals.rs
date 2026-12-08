@@ -765,7 +765,6 @@ impl ZaloGuiApp {
                             {
                                 self.allow_quit = true;
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                                super::flush_store_jobs(std::time::Duration::from_secs(2));
                                 std::process::exit(0);
                             }
                         }

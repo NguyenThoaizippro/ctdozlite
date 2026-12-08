@@ -1192,10 +1192,7 @@ pub enum GuiEvent {
     },
     /// Kết quả auto-save note (debounce) từ worker thread.
     GroupNoteSaved {
-        uin: String,
         thread_id: String,
-        /// Matches `group_note_queued`; a reply for an older save is stale.
-        seq: u64,
         saved_at_label: String,
         error: Option<String>,
     },
@@ -1205,7 +1202,7 @@ pub enum GuiEvent {
         query: String,
         hits: Vec<crate::store::StoredMessage>,
     },
-    /// A history import picked in settings finished on the store queue.
+    /// A history import picked in settings finished on its own thread.
     HistoryImported {
         uin: String,
         db_path: String,
@@ -1836,33 +1833,6 @@ impl QuoteJump {
 /// Bubbles rendered per step in the chat view; "Tải thêm tin nhắn cũ" adds another step.
 const CHAT_RENDER_STEP: usize = 150;
 
-type StoreJob = Box<dyn FnOnce() + Send>;
-static STORE_QUEUE: std::sync::OnceLock<Sender<StoreJob>> = std::sync::OnceLock::new();
-
-/// Run SQLite work off the UI thread (INV-3). One thread runs the jobs in the order sent, so a
-/// draft save queued before the delete that follows a send never lands last.
-///
-/// shortcut: one-off click writes (saved items, reminders, group watch, privacy, schedules)
-/// still write on the UI thread; they only stall when a worker persist holds the lock.
-pub(super) fn store_job(job: impl FnOnce() + Send + 'static) {
-    let tx = STORE_QUEUE.get_or_init(|| {
-        let (tx, rx) = channel::<StoreJob>();
-        let _ = std::thread::Builder::new()
-            .name("gui-store".into())
-            // A panicking job must not take the jobs queued behind it down with the thread.
-            .spawn(move || {
-                for job in rx {
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
-                }
-            });
-        tx
-    });
-    // No queue thread (spawn failed): run inline rather than drop the write.
-    if let Err(std::sync::mpsc::SendError(job)) = tx.send(Box::new(job)) {
-        job();
-    }
-}
-
 type SearchReq = (String, String, GuiTx);
 static SEARCH_QUEUE: std::sync::OnceLock<Sender<SearchReq>> = std::sync::OnceLock::new();
 
@@ -1895,28 +1865,6 @@ pub(super) fn queue_db_search(uin: String, query: String, tx: GuiTx) {
     if let Err(std::sync::mpsc::SendError(req)) = queue.send((uin, query, tx)) {
         std::thread::spawn(move || run(req));
     }
-}
-
-/// The text of the reply `seq` for note `tid`, if it is the newest save queued for it.
-/// A reply for an older save returns `None`: the newer one, still queued, decides the state.
-fn take_newest_note_save(
-    queued: &mut HashMap<String, (u64, String)>,
-    tid: &str,
-    seq: u64,
-) -> Option<String> {
-    if queued.get(tid).map(|(s, _)| *s) != Some(seq) {
-        return None;
-    }
-    queued.remove(tid).map(|(_, text)| text)
-}
-
-/// Wait, at most `limit`, for the store jobs queued so far: exit must not drop a queued write.
-pub(super) fn flush_store_jobs(limit: std::time::Duration) {
-    let (tx, rx) = channel();
-    store_job(move || {
-        let _ = tx.send(());
-    });
-    let _ = rx.recv_timeout(limit);
 }
 
 /// Worker → GUI channel that wakes the UI on every send. The GUI no longer repaints on a
@@ -2306,8 +2254,8 @@ pub struct ZaloGuiApp {
     history_import_running: bool,
     /// Sidebar search (account, query) sent to SQLite and its hits (`None` until they arrive).
     search_db_hits: (String, String, Option<Vec<crate::store::StoredMessage>>),
-    /// Rows landed (history sync, import) since that search: run it again, keep showing old hits.
-    search_db_dirty: bool,
+    /// When that search was last sent; it is re-run every few seconds while shown.
+    search_db_sent_at: std::time::Instant,
     /// LLM connection test result (transient, not persisted).
     llm_test_result: Option<String>,
     llm_test_pending: bool,
@@ -2400,10 +2348,6 @@ pub struct ZaloGuiApp {
     group_note_edited_at: HashMap<String, std::time::Instant>,
     /// Mốc save fail gần nhất (thread_id → instant): debounce retry, tránh spam DB.
     group_note_save_retry_at: HashMap<String, std::time::Instant>,
-    /// Newest group-note save on the store queue per thread: (sequence, text). Only its reply
-    /// may clear the pending edit, and the same text is not queued twice.
-    group_note_queued: HashMap<String, (u64, String)>,
-    group_note_seq: u64,
     /// Trạng thái lưu ghi chú hiển thị dưới editor ("Đã lưu HH:MM" / "Đang lưu…").
     group_note_saved_label: HashMap<String, String>,
     /// Từ khóa mới đang nhập trong ô theo dõi (theo thread).
@@ -2517,8 +2461,6 @@ pub struct ZaloGuiApp {
     draft_reply_map: HashMap<String, String>,
     /// Thread đang có nháp (cache từ `list_draft_threads`, để vẽ badge "nháp") (WaveA1).
     draft_threads: HashSet<String>,
-    /// Account whose stored drafts were loaded; RAM owns drafts after that load.
-    drafts_loaded_uin: String,
     /// Modal quản lý reminder + cache list (WaveA1).
     reminder_modal_open: bool,
     reminder_items: Vec<crate::store::ReminderItem>,
@@ -2800,9 +2742,9 @@ impl ZaloGuiApp {
             sidebar_collapsed: false,
             last_sidebar_rail: false,
             thread_list_cache: None,
-            search_db_hits: Default::default(),
             history_import_running: false,
-            search_db_dirty: false,
+            search_db_hits: Default::default(),
+            search_db_sent_at: std::time::Instant::now(),
             llm_test_result: None,
             llm_test_pending: false,
             profile_menu_open: false,
@@ -2881,8 +2823,6 @@ impl ZaloGuiApp {
             group_note_loaded: HashSet::new(),
             group_note_edited_at: HashMap::new(),
             group_note_save_retry_at: HashMap::new(),
-            group_note_queued: HashMap::new(),
-            group_note_seq: 0,
             group_note_saved_label: HashMap::new(),
             group_watch_inputs: HashMap::new(),
             group_watch_cache: HashMap::new(),
@@ -2975,7 +2915,6 @@ impl ZaloGuiApp {
             draft_map: HashMap::new(),
             draft_reply_map: HashMap::new(),
             draft_threads: HashSet::new(),
-            drafts_loaded_uin: String::new(),
             reminder_modal_open: false,
             reminder_items: Vec::new(),
             reminder_due_pending: Vec::new(),
@@ -3761,11 +3700,6 @@ impl ZaloGuiApp {
             crate::scheduler::list_pending_scheduled(&db, None).unwrap_or_default();
     }
     /// Import history off the UI thread; `HistoryImported` reloads the list and toasts.
-    /// Not on `store_job`: an import can take minutes and drafts must not wait behind it.
-    ///
-    /// shortcut: one source file is one transaction, so a file locking the DB past the 5 s busy
-    /// timeout makes queued writes (drafts, recall marks) fail silently while it runs; commit
-    /// the import in chunks if large imports are common.
     pub(super) fn start_history_import(&mut self, ctx: &egui::Context, src: std::path::PathBuf) {
         if self.history_import_running {
             self.show_toast("⏳ Đang nhập lịch sử, vui lòng chờ xong rồi nhập tiếp");
@@ -3855,7 +3789,7 @@ impl ZaloGuiApp {
         }
         let db = crate::store::db_path_for_account(&self.user_uin);
         let now = crate::login::unix_now() as i64;
-        store_job(move || {
+        std::thread::spawn(move || {
             if let Ok(mut st) = crate::store::MessageStore::open(&db) {
                 let _ = st.set_draft(&old_tid, &text, &reply_ref, now);
             }
@@ -3951,31 +3885,24 @@ impl ZaloGuiApp {
     /// Tải lại badge nháp + list reminder từ DB acc hiện tại (WaveA1).
     pub(super) fn refresh_draft_reminder_cache(&mut self) {
         let db = crate::store::db_path_for_account(&self.user_uin);
-        let Ok(store) = crate::store::MessageStore::open(&db) else {
+        if let Ok(store) = crate::store::MessageStore::open(&db) {
+            self.draft_threads = store.list_draft_threads().into_iter().collect();
+            self.reminder_items = store.list_reminders();
+        } else {
+            self.draft_threads.clear();
             self.reminder_items.clear();
-            return;
-        };
-        self.reminder_items = store.list_reminders();
-        // Drafts are read once per account: a later read could beat a queued `delete_draft`
-        // (`store_job`) and bring a sent draft back into the composer.
-        // shortcut: that first read can still race a delete queued just before it (up to a
-        // worker persist, ~1 s; a `ReminderDue` tick can trigger it unprompted). Load drafts at
-        // login instead if a sent draft is ever seen coming back.
-        if self.drafts_loaded_uin == self.user_uin {
-            return;
         }
-        self.drafts_loaded_uin = self.user_uin.clone();
-        // Union: a save still queued is in RAM but not yet in the DB.
-        self.draft_threads.extend(store.list_draft_threads());
         // Nạp nháp RAM từ DB cho các thread chưa có (mở app lại vẫn giữ nháp).
-        for tid in self.draft_threads.clone() {
-            if !self.draft_map.contains_key(&tid) {
-                if let Some(d) = store.get_draft(&tid) {
-                    if !d.text.is_empty() {
-                        self.draft_map.insert(tid.clone(), d.text);
-                    }
-                    if !d.reply_ref.is_empty() {
-                        self.draft_reply_map.insert(tid, d.reply_ref);
+        if let Ok(store) = crate::store::MessageStore::open(&db) {
+            for tid in self.draft_threads.clone() {
+                if !self.draft_map.contains_key(&tid) {
+                    if let Some(d) = store.get_draft(&tid) {
+                        if !d.text.is_empty() {
+                            self.draft_map.insert(tid.clone(), d.text);
+                        }
+                        if !d.reply_ref.is_empty() {
+                            self.draft_reply_map.insert(tid, d.reply_ref);
+                        }
                     }
                 }
             }
@@ -4132,52 +4059,24 @@ impl ZaloGuiApp {
 
     /// Lưu ngay mọi ghi chú nhóm đang treo debounce (không chờ đủ ~1s).
     /// Gọi khi đổi nhóm / nhận merge / đóng drawer, để không mất chữ đã gõ.
-    /// Xếp vào `store_job` (không chặn UI), sau mọi lần autosave trước đó của cùng ghi chú.
+    /// Chạy đồng bộ trên UI thread: 1 UPDATE SQLite nhỏ, rẻ như autosave.
     fn flush_group_note_pending(&mut self) {
-        // No retry back-off here: callers that switch account clear the pending edit next.
-        let tids: Vec<String> = self.group_note_edited_at.keys().cloned().collect();
-        for tid in tids {
-            self.queue_group_note_save(&tid);
-        }
-    }
-
-    /// Save the group note of `tid` on the store queue; answers `GroupNoteSaved`.
-    pub(super) fn queue_group_note_save(&mut self, tid: &str) {
-        let draft = self.group_note_drafts.get(tid).cloned().unwrap_or_default();
-        // The same text is already queued: a repeat would only pile up behind it.
-        if self
-            .group_note_queued
-            .get(tid)
-            .is_some_and(|(_, t)| *t == draft)
-        {
+        if self.group_note_edited_at.is_empty() {
             return;
         }
-        self.group_note_seq += 1;
-        let seq = self.group_note_seq;
-        self.group_note_queued
-            .insert(tid.to_string(), (seq, draft.clone()));
-        let uin = self.user_uin.clone();
-        let db = crate::store::db_path_for_account(&uin);
-        let (thread_id, tx) = (tid.to_string(), self.event_tx.clone());
-        store_job(move || {
-            let res = crate::store::MessageStore::open(&db).and_then(|mut st| {
-                st.set_group_note(&thread_id, &draft, chrono::Local::now().timestamp())
-            });
-            let (saved_at_label, error) = match res {
-                Ok(()) => {
-                    let at = crate::clock::message_time(chrono::Local::now().timestamp_millis());
-                    (format!("Đã lưu {at}"), None)
+        let ids: Vec<String> = self.group_note_edited_at.keys().cloned().collect();
+        for tid in ids {
+            let draft = self.group_note_drafts.get(&tid).cloned().unwrap_or_default();
+            let db = crate::store::db_path_for_account(&self.user_uin);
+            if let Ok(mut st) = crate::store::MessageStore::open(&db) {
+                if st.set_group_note(&tid, &draft, chrono::Local::now().timestamp()).is_ok() {
+                    let saved_at =
+                        crate::clock::message_time(chrono::Local::now().timestamp_millis());
+                    self.group_note_saved_label.insert(tid.clone(), format!("Đã lưu {saved_at}"));
+                    self.group_note_edited_at.remove(&tid);
                 }
-                Err(e) => (String::new(), Some(e.to_string())),
-            };
-            let _ = tx.send(GuiEvent::GroupNoteSaved {
-                uin,
-                thread_id,
-                seq,
-                saved_at_label,
-                error,
-            });
-        });
+            }
+        }
     }
 
     /// Activate the application lock screen and close transient modals, popovers, and viewers.
@@ -4509,7 +4408,6 @@ impl ZaloGuiApp {
         self.group_note_drafts.clear();
         self.group_note_loaded.clear();
         self.group_note_edited_at.clear();
-        self.group_note_queued.clear();
         self.group_note_save_retry_at.clear();
         self.group_note_saved_label.clear();
         self.group_watch_inputs.clear();
@@ -4672,8 +4570,6 @@ impl ZaloGuiApp {
                 }
                 event => event,
             };
-            // Older rows reached SQLite: a search already shown may now have more hits.
-            self.search_db_dirty |= is_history_delivery;
             match event {
                 GuiEvent::NotificationAuthorization { request_id, result } => {
                     self.notification_authorization.finish(request_id, result);
@@ -4756,7 +4652,6 @@ impl ZaloGuiApp {
                         self.group_note_drafts.clear();
                         self.group_note_loaded.clear();
                         self.group_note_edited_at.clear();
-                        self.group_note_queued.clear();
                         self.group_note_save_retry_at.clear();
                         self.group_note_saved_label.clear();
                         self.group_watch_inputs.clear();
@@ -4805,7 +4700,6 @@ impl ZaloGuiApp {
                         self.draft_map.clear();
                         self.draft_reply_map.clear();
                         self.draft_threads.clear();
-                        self.drafts_loaded_uin.clear();
                         self.reminder_items.clear();
                         self.reminder_due_pending.clear();
                         self.incoming_popup = None;
@@ -5318,7 +5212,7 @@ impl ZaloGuiApp {
                         if !script_msg_pending.is_empty() {
                             let db = crate::store::db_path_for_account(&self.user_uin);
                             let gated: Vec<(String, Vec<ChatMessage>)> =
-                                crate::store::MessageStore::open_no_migrate(&db)
+                                crate::store::MessageStore::open(&db)
                                     .map(|s| {
                                         script_msg_pending
                                             .into_iter()
@@ -5368,11 +5262,6 @@ impl ZaloGuiApp {
                     set_backup_media_scope(&self.user_uin);
                     self.image_viewer = None;
                     self.threads.clear();
-                    // Drafts went with the DB; RAM ones would be written back on the next switch.
-                    self.draft_map.clear();
-                    self.draft_reply_map.clear();
-                    self.draft_threads.clear();
-                    self.drafts_loaded_uin.clear();
                     self.unread_counts.clear();
                     self.reaction_unread_counts.clear();
                     self.notified_msg_ids.clear();
@@ -5392,7 +5281,6 @@ impl ZaloGuiApp {
                     self.group_note_drafts.clear();
                     self.group_note_loaded.clear();
                     self.group_note_edited_at.clear();
-                    self.group_note_queued.clear();
                     self.group_note_save_retry_at.clear();
                     self.group_note_saved_label.clear();
                     self.group_watch_inputs.clear();
@@ -5459,7 +5347,6 @@ impl ZaloGuiApp {
                     self.group_note_drafts.clear();
                     self.group_note_loaded.clear();
                     self.group_note_edited_at.clear();
-                    self.group_note_queued.clear();
                     self.group_note_save_retry_at.clear();
                     self.group_note_saved_label.clear();
                     self.group_watch_inputs.clear();
@@ -5477,7 +5364,6 @@ impl ZaloGuiApp {
                     self.draft_map.clear();
                     self.draft_reply_map.clear();
                     self.draft_threads.clear();
-                    self.drafts_loaded_uin.clear();
                     self.reminder_items.clear();
                     self.reminder_due_pending.clear();
                     self.remind_pick_msg = None;
@@ -5535,12 +5421,9 @@ impl ZaloGuiApp {
                     self.draft_threads.remove(&thread_id);
                     {
                         let db = crate::store::db_path_for_account(&self.user_uin);
-                        let tid = thread_id.clone();
-                        store_job(move || {
-                            if let Ok(mut st) = crate::store::MessageStore::open(&db) {
-                                let _ = st.delete_draft(&tid);
-                            }
-                        });
+                        if let Ok(mut st) = crate::store::MessageStore::open(&db) {
+                            let _ = st.delete_draft(&thread_id);
+                        }
                     }
                     self.status_msg = format!("Đã gửi tin nhắn lúc {}", crate::ui::clock());
                 }
@@ -5648,12 +5531,9 @@ impl ZaloGuiApp {
                     self.draft_threads.remove(&thread_id);
                     {
                         let db = crate::store::db_path_for_account(&self.user_uin);
-                        let tid = thread_id.clone();
-                        store_job(move || {
-                            if let Ok(mut st) = crate::store::MessageStore::open(&db) {
-                                let _ = st.delete_draft(&tid);
-                            }
-                        });
+                        if let Ok(mut st) = crate::store::MessageStore::open(&db) {
+                            let _ = st.delete_draft(&thread_id);
+                        }
                     }
                     self.status_msg = format!("Đã gửi trả lời lúc {}", crate::ui::clock());
                 }
@@ -6025,13 +5905,9 @@ impl ZaloGuiApp {
                     // Lưu bản cũ vào bảng message_edits (không block UI khi lỗi).
                     {
                         let db = crate::store::db_path_for_account(&self.user_uin);
-                        let (mid, tid, text) =
-                            (old_msg_id.clone(), thread_id.clone(), old_text.clone());
-                        store_job(move || {
-                            if let Ok(mut st) = crate::store::MessageStore::open(&db) {
-                                let _ = st.save_message_edit(&mid, &tid, &text, new_ts);
-                            }
-                        });
+                        if let Ok(mut st) = crate::store::MessageStore::open(&db) {
+                            let _ = st.save_message_edit(&old_msg_id, &thread_id, &old_text, new_ts);
+                        }
                     }
                     self.status_msg = format!("Đã sửa tin nhắn lúc {}", crate::ui::clock());
                 }
@@ -6664,31 +6540,15 @@ impl ZaloGuiApp {
                         }
                     }
                 }
-                GuiEvent::GroupNoteSaved {
-                    uin,
-                    thread_id,
-                    seq,
-                    saved_at_label,
-                    error,
-                } => {
-                    let saved = if uin == self.user_uin {
-                        take_newest_note_save(&mut self.group_note_queued, &thread_id, seq)
-                    } else {
-                        None
-                    };
-                    match (saved, error) {
-                        (None, _) => {}
-                        (Some(saved), None) => {
+                GuiEvent::GroupNoteSaved { thread_id, saved_at_label, error } => {
+                    match error {
+                        None => {
                             self.group_note_saved_label.insert(thread_id.clone(), saved_at_label);
                             // Thành công mới clear pending; fail giữ lại để tick sau retry.
-                            // Text typed after this save was queued stays pending for autosave.
-                            let current = self.group_note_drafts.get(&thread_id);
-                            if current.map(String::as_str).unwrap_or("") == saved {
-                                self.group_note_edited_at.remove(&thread_id);
-                            }
+                            self.group_note_edited_at.remove(&thread_id);
                             self.group_note_save_retry_at.remove(&thread_id);
                         }
-                        (Some(_), Some(e)) => {
+                        Some(e) => {
                             self.group_note_saved_label.insert(
                                 thread_id.clone(),
                                 "Lưu thất bại, sẽ thử lại".to_string(),
@@ -6712,26 +6572,27 @@ impl ZaloGuiApp {
                     result,
                 } => {
                     self.history_import_running = false;
+                    // Reload on failure too: chunks committed before the error are saved.
+                    // Switched account meanwhile: the rows are saved, but this list is
+                    // another account's.
+                    // shortcut: this reload still reads SQLite on the UI thread, once per
+                    // import as before; move it to the import thread if it shows.
+                    if uin == self.user_uin {
+                        crate::store::load_history_into_threads(
+                            &db_path,
+                            &mut self.threads,
+                            crate::store::MessageStore::PRELOAD_MSGS,
+                        );
+                        self.persist_threads_async();
+                    }
                     match result {
-                        Ok(summary) => {
-                            // Switched account meanwhile: the rows are saved, but this list is
-                            // another account's.
-                            if uin == self.user_uin {
-                                crate::store::load_history_into_threads(
-                                    &db_path,
-                                    &mut self.threads,
-                                    crate::store::MessageStore::PRELOAD_MSGS,
-                                );
-                                self.persist_threads_async();
-                                // Rows that may match the open search query just landed.
-                                self.search_db_dirty = true;
-                            }
-                            self.show_toast(format!(
-                                "✅ Đã nhập {} tin nhắn từ {} hội thoại vào {db_path}",
-                                summary.messages_imported, summary.threads_imported
-                            ));
-                        }
-                        Err(e) => self.show_toast(format!("⚠️ Lỗi nhập lịch sử: {e}")),
+                        Ok(summary) => self.show_toast(format!(
+                            "✅ Đã nhập {} tin nhắn từ {} hội thoại vào {db_path}",
+                            summary.messages_imported, summary.threads_imported
+                        )),
+                        Err(e) => self.show_toast(format!(
+                            "⚠️ Lỗi nhập lịch sử: {e}. Phần đã nhập trước lỗi vẫn được lưu, nhập lại để hoàn tất."
+                        )),
                     }
                 }
                 GuiEvent::GroupStatsReady { thread_id, uin, stats } => {
@@ -7569,7 +7430,6 @@ impl eframe::App for ZaloGuiApp {
         drop(self.windows_tray.take());
         #[cfg(not(windows))]
         self.settings.save();
-        flush_store_jobs(std::time::Duration::from_secs(2));
         std::process::exit(0);
     }
 }
@@ -9737,38 +9597,5 @@ mod tray_bubble_tests {
         assert_eq!(p.sender_name, "Alice");
         assert!(p.preview_text.contains("Xin chào"));
         assert_eq!(banners.len(), 1);
-    }
-}
-
-#[cfg(test)]
-mod store_job_tests {
-    use super::*;
-
-    #[test]
-    fn store_jobs_run_in_send_order() {
-        // A delete queued after a save must land last, or a sent draft comes back.
-        let (tx, rx) = channel();
-        for i in 0..100 {
-            let tx = tx.clone();
-            store_job(move || {
-                let _ = tx.send(i);
-            });
-        }
-        let got: Vec<i32> = rx.iter().take(100).collect();
-        assert_eq!(got, (0..100).collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn only_the_newest_note_save_reply_counts() {
-        // Autosave queued "D1" (seq 1), a flush then queued "D2" (seq 2).
-        let mut queued = HashMap::from([("g".to_string(), (2, "D2".to_string()))]);
-        // The older reply must not clear the pending edit or set the label.
-        assert_eq!(take_newest_note_save(&mut queued, "g", 1), None);
-        assert!(queued.contains_key("g"));
-        // The newest reply returns the text it wrote and is consumed once.
-        assert_eq!(take_newest_note_save(&mut queued, "g", 2), Some("D2".to_string()));
-        assert_eq!(take_newest_note_save(&mut queued, "g", 2), None);
-        // A reply after the queue was cleared (account switch, wipe) is ignored.
-        assert_eq!(take_newest_note_save(&mut queued, "other", 3), None);
     }
 }

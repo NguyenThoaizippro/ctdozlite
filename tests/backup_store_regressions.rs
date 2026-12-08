@@ -267,3 +267,32 @@ fn persisting_restored_file_keeps_its_kind_even_with_a_generic_snapshot() {
         "chat.file"
     );
 }
+
+#[test]
+fn importing_a_sqlite_history_commits_every_row_across_chunks() {
+    // The import commits every 500 rows; rows past a chunk edge must not be lost or doubled.
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.db");
+    let dst = dir.path().join("dst.db");
+    {
+        let mut store = MessageStore::open(src.to_str().unwrap()).unwrap();
+        for i in 0..1201 {
+            store
+                .upsert_message(&message(&format!("m{i}"), "t1"))
+                .unwrap();
+        }
+    }
+    let dst_path = dst.to_str().unwrap();
+    let report = zalo_rust::store::import_history_from_path(&src, dst_path).unwrap();
+    assert_eq!(report.messages_imported, 1201);
+    assert_eq!(
+        MessageStore::open(dst_path)
+            .unwrap()
+            .count_messages("t1")
+            .unwrap(),
+        1201
+    );
+    // Upserts are idempotent: running the import again adds nothing.
+    let again = zalo_rust::store::import_history_from_path(&src, dst_path).unwrap();
+    assert_eq!(again.messages_imported, 0);
+}
