@@ -7006,15 +7006,18 @@ impl ZaloGuiApp {
                     };
                     let mut mention_candidates: Vec<MentionCandidate> = Vec::new();
                     if let Some((_, ref query)) = active_mention_info {
-                        if &self.dismissed_mention_suggest_for != query {
+                        let is_dismissed = !self.dismissed_mention_suggest_for.is_empty()
+                            && (query == &self.dismissed_mention_suggest_for
+                                || query.starts_with(&self.dismissed_mention_suggest_for));
+                        if !is_dismissed {
                             let q_trim = query.trim();
                             let q_fold = crate::chat::strip_vn_for_sticker_kw(q_trim);
 
                             if is_group {
                                 if q_trim.is_empty()
-                                    || "all".contains(&q_fold)
-                                    || "tat ca".contains(&q_fold)
-                                    || "nhom".contains(&q_fold)
+                                    || "all".starts_with(&q_fold)
+                                    || "tat ca".starts_with(&q_fold)
+                                    || "moi nguoi".starts_with(&q_fold)
                                 {
                                     mention_candidates.push(MentionCandidate {
                                         id: "-1".to_string(),
@@ -7052,6 +7055,31 @@ impl ZaloGuiApp {
                                                 });
                                             }
                                         }
+                                    }
+                                    if !q_trim.is_empty() {
+                                        let q_low = q_trim.to_lowercase();
+                                        let score = |c: &MentionCandidate| -> u8 {
+                                            if c.is_all {
+                                                return if q_fold == "all" || q_fold.starts_with("tat") {
+                                                    0
+                                                } else {
+                                                    3
+                                                };
+                                            }
+                                            let low = c.name.to_lowercase();
+                                            let fold = crate::chat::strip_vn_for_sticker_kw(&c.name);
+                                            if low.starts_with(&q_low) || fold.starts_with(&q_fold) {
+                                                0
+                                            } else if fold
+                                                .split_whitespace()
+                                                .any(|w| w.starts_with(&q_fold))
+                                            {
+                                                1
+                                            } else {
+                                                2
+                                            }
+                                        };
+                                        mention_candidates.sort_by_key(|c| score(c));
                                     }
                                 } else if self.fetching_group_members.insert(thread_id.clone()) {
                                     if let Some(tx) = WORKER_TX.get() {
@@ -9193,6 +9221,14 @@ impl ZaloGuiApp {
                                     let mut send_selected_sticker: Option<
                                         crate::chat::StickerItem,
                                     > = None;
+                                    let mention_tab_pressed =
+                                        if !mention_candidates.is_empty() && composer_has_focus {
+                                            ctx.input_mut(|i| {
+                                                i.consume_key(egui::Modifiers::NONE, Key::Tab)
+                                            })
+                                        } else {
+                                            false
+                                        };
 
                                     let response = ui
                                         .horizontal(|ui| {
@@ -9438,7 +9474,9 @@ impl ZaloGuiApp {
                                     });
 
                                     let mut chosen_mention = None;
-                                    if !mention_candidates.is_empty() && response.has_focus() {
+                                    if !mention_candidates.is_empty()
+                                        && (response.has_focus() || mention_tab_pressed)
+                                    {
                                         let len = mention_candidates.len();
                                         if self.composer_mention_selected >= len {
                                             self.composer_mention_selected = 0;
@@ -9453,7 +9491,8 @@ impl ZaloGuiApp {
                                             if let Some((_, ref q)) = active_mention_info {
                                                 self.dismissed_mention_suggest_for = q.clone();
                                             }
-                                        } else if ui.input(|i| i.key_pressed(Key::Tab))
+                                        } else if mention_tab_pressed
+                                            || ui.input(|i| i.key_pressed(Key::Tab))
                                             || (send_via_enter
                                                 && !is_ime_busy
                                                 && (response.has_focus() || response.lost_focus()))
@@ -9502,7 +9541,8 @@ impl ZaloGuiApp {
                                                 st.store(ui.ctx(), composer_id);
                                             }
                                             self.composer_mention_selected = 0;
-                                            self.dismissed_mention_suggest_for.clear();
+                                            self.dismissed_mention_suggest_for =
+                                                format!("{m_name} ");
                                             response.request_focus();
                                         }
                                     }
@@ -9682,7 +9722,7 @@ impl ZaloGuiApp {
                                 st.store(ui.ctx(), composer_id);
                             }
                             self.composer_mention_selected = 0;
-                            self.dismissed_mention_suggest_for.clear();
+                            self.dismissed_mention_suggest_for = format!("{mention_name} ");
                             self.composer_focus_pending = true;
                         }
                     }
