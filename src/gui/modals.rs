@@ -9320,7 +9320,11 @@ impl ZaloGuiApp {
                         });
                     });
             });
-        if confirm {
+        if confirm && self.history_import_running {
+            // The import holds the DB open: a wipe would fail on Windows or race its writes.
+            self.wipe_confirm_open = false;
+            self.show_toast("⏳ Đang nhập lịch sử, vui lòng chờ xong rồi xoá dữ liệu");
+        } else if confirm {
             self.wipe_confirm_open = false;
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::WipeLocalData);

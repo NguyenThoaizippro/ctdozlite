@@ -1202,6 +1202,10 @@ pub enum GuiEvent {
         query: String,
         hits: Vec<crate::store::StoredMessage>,
     },
+    /// A `PersistThreads` snapshot of account `uin` was committed to SQLite.
+    ThreadsPersisted {
+        uin: String,
+    },
     /// A history import picked in settings finished on its own thread.
     HistoryImported {
         uin: String,
@@ -4585,6 +4589,7 @@ impl ZaloGuiApp {
                     | GuiEvent::MessageEdited { .. }
                     | GuiEvent::VanishExpired { .. }
                     | GuiEvent::HistoryImported { .. }
+                    | GuiEvent::ThreadsPersisted { .. }
                     | GuiEvent::BackupImportFinished { .. }
                     | GuiEvent::PhoneSyncFinished { .. }
                     | GuiEvent::LocalDataWiped
@@ -6585,6 +6590,7 @@ impl ZaloGuiApp {
                         self.search_db_hits.2 = Some(hits);
                     }
                 }
+                GuiEvent::ThreadsPersisted { .. } => {}
                 GuiEvent::HistoryImported {
                     uin,
                     db_path,

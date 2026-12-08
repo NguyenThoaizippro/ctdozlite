@@ -3461,10 +3461,6 @@ pub fn import_history_from_path(src: &std::path::Path, dst_db_path: &str) -> Res
             let step = (|| -> Result<(usize, usize)> {
                 let mut t_cnt = 0;
                 let mut m_cnt = 0;
-                for st in &src_threads {
-                    dst.upsert_thread(st)?;
-                    t_cnt += 1;
-                }
                 let mut stmt = src_store.conn.prepare(
                     "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
                      FROM messages ORDER BY ts ASC",
@@ -3498,6 +3494,12 @@ pub fn import_history_from_path(src: &std::path::Path, dst_db_path: &str) -> Res
                         std::thread::sleep(std::time::Duration::from_millis(5));
                         dst.conn.execute_batch("BEGIN")?;
                     }
+                }
+                // Thread rows (with their `last_ts`) go in the last chunk: a failure part-way
+                // leaves no conversation that claims messages it does not have yet.
+                for st in &src_threads {
+                    dst.upsert_thread(st)?;
+                    t_cnt += 1;
                 }
                 Ok((t_cnt, m_cnt))
             })();
