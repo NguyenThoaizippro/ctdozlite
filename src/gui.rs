@@ -1840,11 +1840,15 @@ static SEARCH_QUEUE: std::sync::OnceLock<Sender<SearchReq>> = std::sync::OnceLoc
 /// only the newest is searched next, so typing never starts one scan per character.
 pub(super) fn queue_db_search(uin: String, query: String, tx: GuiTx) {
     fn run((uin, query, tx): SearchReq) {
-        let pq = crate::store::parse_search_query(&query);
-        let db = crate::store::db_path_for_account(&uin);
-        let hits = crate::store::MessageStore::open_no_migrate(&db)
-            .and_then(|st| st.search_messages_advanced(&pq, 25))
-            .unwrap_or_default();
+        // Always reply, even if the scan panics: a search without a reply is never re-sent.
+        let hits = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let pq = crate::store::parse_search_query(&query);
+            let db = crate::store::db_path_for_account(&uin);
+            crate::store::MessageStore::open_no_migrate(&db)
+                .and_then(|st| st.search_messages_advanced(&pq, 25))
+                .unwrap_or_default()
+        }))
+        .unwrap_or_default();
         let _ = tx.send(GuiEvent::SearchDbHits { uin, query, hits });
     }
     let queue = SEARCH_QUEUE.get_or_init(|| {
@@ -1856,8 +1860,7 @@ pub(super) fn queue_db_search(uin: String, query: String, tx: GuiTx) {
                     while let Ok(newer) = rx.try_recv() {
                         req = newer;
                     }
-                    let _ =
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || run(req)));
+                    run(req);
                 }
             });
         tx
@@ -2254,8 +2257,8 @@ pub struct ZaloGuiApp {
     history_import_running: bool,
     /// Sidebar search (account, query) sent to SQLite and its hits (`None` until they arrive).
     search_db_hits: (String, String, Option<Vec<crate::store::StoredMessage>>),
-    /// When that search was last sent; it is re-run every few seconds while shown.
-    search_db_sent_at: std::time::Instant,
+    /// Rows that search may match changed since it was sent: run it again, keep old hits.
+    search_db_dirty: bool,
     /// LLM connection test result (transient, not persisted).
     llm_test_result: Option<String>,
     llm_test_pending: bool,
@@ -2744,7 +2747,7 @@ impl ZaloGuiApp {
             thread_list_cache: None,
             history_import_running: false,
             search_db_hits: Default::default(),
-            search_db_sent_at: std::time::Instant::now(),
+            search_db_dirty: false,
             llm_test_result: None,
             llm_test_pending: false,
             profile_menu_open: false,
@@ -4570,6 +4573,22 @@ impl ZaloGuiApp {
                 }
                 event => event,
             };
+            // Rows a shown search may match changed: run it again (its old hits stay meanwhile).
+            self.search_db_dirty |= matches!(
+                &event,
+                GuiEvent::ThreadsUpdated(_)
+                    | GuiEvent::LiveThreadsUpdated(_)
+                    | GuiEvent::HistoryThreadsLoaded { .. }
+                    | GuiEvent::MessageSent { .. }
+                    | GuiEvent::MessageDeleted { .. }
+                    | GuiEvent::MessageRecalled { .. }
+                    | GuiEvent::MessageEdited { .. }
+                    | GuiEvent::VanishExpired { .. }
+                    | GuiEvent::HistoryImported { .. }
+                    | GuiEvent::BackupImportFinished { .. }
+                    | GuiEvent::PhoneSyncFinished { .. }
+                    | GuiEvent::LocalDataWiped
+            );
             match event {
                 GuiEvent::NotificationAuthorization { request_id, result } => {
                     self.notification_authorization.finish(request_id, result);

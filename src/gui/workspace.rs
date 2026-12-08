@@ -1496,17 +1496,13 @@ impl ZaloGuiApp {
                 } else {
                     let new_query = self.search_db_hits.0 != self.user_uin
                         || self.search_db_hits.1 != self.search_query;
-                    // Re-run a shown search every few seconds instead of tracking every event
-                    // that changes rows (sync, import, delete, recall); old hits stay meanwhile.
-                    // Also retries a search whose reply never came (its scan panicked).
-                    let stale =
-                        self.search_db_sent_at.elapsed() >= std::time::Duration::from_secs(2);
-                    if new_query || stale {
+                    // Dirty: an event changed rows it may match (sync, import, delete, recall).
+                    if new_query || self.search_db_dirty {
                         let (uin, q) = (self.user_uin.clone(), self.search_query.clone());
                         if new_query {
                             self.search_db_hits = (uin.clone(), q.clone(), None);
                         }
-                        self.search_db_sent_at = std::time::Instant::now();
+                        self.search_db_dirty = false;
                         let tx = crate::gui::GuiTx::new(self.event_tx.clone(), ctx.clone());
                         crate::gui::queue_db_search(uin, q, tx);
                     }
