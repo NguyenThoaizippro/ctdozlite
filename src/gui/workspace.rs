@@ -1488,6 +1488,23 @@ impl ZaloGuiApp {
                     h.finish()
                 };
                 let pin_query_matched = self.check_search_query_matches_hidden_pin(&query);
+                // A query of 2+ chars skips the list cache, so the SQLite scan (tens of ms on a
+                // large history) ran every frame: run it once per query, off the UI thread.
+                if query.chars().count() < 2 || pin_query_matched {
+                    // Forget the last query, so typing it again re-reads newer rows.
+                    self.search_db_hits = Default::default();
+                } else if self.search_db_hits.0 != self.user_uin
+                    || self.search_db_hits.1 != self.search_query
+                    || self.search_db_dirty
+                {
+                    let (uin, q) = (self.user_uin.clone(), self.search_query.clone());
+                    if self.search_db_hits.0 != uin || self.search_db_hits.1 != q {
+                        self.search_db_hits = (uin.clone(), q.clone(), None);
+                    }
+                    self.search_db_dirty = false;
+                    let tx = crate::gui::GuiTx::new(self.event_tx.clone(), ctx.clone());
+                    crate::gui::queue_db_search(uin, q, tx);
+                }
                 let cache_key = (
                     query.clone(),
                     format!("{:?}", self.thread_filter),
@@ -1633,9 +1650,9 @@ impl ZaloGuiApp {
                                 || pq.before_ms.is_some() || pq.after_ms.is_some()
                                 || pq.is_starred || pq.is_pinned || !pq.phrases.is_empty() || !pq.hashtags.is_empty();
                             if use_db || hits.len() < 25 {
-                                let db = crate::store::db_path_for_account(&self.user_uin);
-                                if let Ok(st) = crate::store::MessageStore::open_no_migrate(&db) {
-                                    if let Ok(db_hits) = st.search_messages_advanced(&pq, 25) {
+                                // Filled by the off-thread query started above; empty until it lands.
+                                if let (uin, q, Some(db_hits)) = &self.search_db_hits {
+                                    if *uin == self.user_uin && *q == self.search_query {
                                         for sm in db_hits {
                                             if hits.len() >= 25 { break; }
                                             if hits.iter().any(|(_, _, txt, _, _)| *txt == sm.text) { continue; }
@@ -2959,41 +2976,7 @@ impl ZaloGuiApp {
                                 .insert(d_id.clone(), std::time::Instant::now());
                             self.group_note_save_retry_at.remove(d_id);
                             let tid = d_id.clone();
-                            let uin = self.user_uin.clone();
-                            let draft =
-                                self.group_note_drafts.get(d_id).cloned().unwrap_or_default();
-                            let tx = self.event_tx.clone();
-                            std::thread::spawn(move || {
-                                let db = crate::store::db_path_for_account(&uin);
-                                let res = crate::store::MessageStore::open(&db).and_then(
-                                    |mut st| {
-                                        st.set_group_note(
-                                            &tid,
-                                            &draft,
-                                            chrono::Local::now().timestamp(),
-                                        )
-                                    },
-                                );
-                                match res {
-                                    Ok(()) => {
-                                        let saved_at = crate::clock::message_time(
-                                            chrono::Local::now().timestamp_millis(),
-                                        );
-                                        let _ = tx.send(crate::gui::GuiEvent::GroupNoteSaved {
-                                            thread_id: tid,
-                                            saved_at_label: format!("Đã lưu {saved_at}"),
-                                            error: None,
-                                        });
-                                    }
-                                    Err(e) => {
-                                        let _ = tx.send(crate::gui::GuiEvent::GroupNoteSaved {
-                                            thread_id: tid,
-                                            saved_at_label: String::new(),
-                                            error: Some(e.to_string()),
-                                        });
-                                    }
-                                }
-                            });
+                            self.queue_group_note_save(&tid);
                         }
                     }
                 }

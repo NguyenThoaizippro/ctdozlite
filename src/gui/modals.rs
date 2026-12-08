@@ -765,6 +765,7 @@ impl ZaloGuiApp {
                             {
                                 self.allow_quit = true;
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                super::flush_store_jobs(std::time::Duration::from_secs(2));
                                 std::process::exit(0);
                             }
                         }
@@ -5388,51 +5389,13 @@ impl ZaloGuiApp {
 
         if pick_migrate_file {
             if let Some(src_path) = super::attachments::pick_single_file() {
-                let db_path = crate::store::db_path_for_account(&self.user_uin);
-                match crate::store::import_history_from_path(&src_path, &db_path) {
-                    Ok(summary) => {
-                        let t_cnt = summary.threads_imported;
-                        let m_cnt = summary.messages_imported;
-                        crate::store::load_history_into_threads(
-                            &db_path,
-                            &mut self.threads,
-                            crate::store::MessageStore::PRELOAD_MSGS,
-                        );
-                        self.persist_threads_async();
-                        self.show_toast(format!(
-                            "✅ Đã nhập {m_cnt} tin nhắn từ {t_cnt} hội thoại vào {db_path}"
-                        ));
-                    }
-                    Err(e) => {
-                        self.show_toast(format!("⚠️ Lỗi nhập lịch sử: {e}"));
-                    }
-                }
+                self.start_history_import(ctx, src_path);
             }
         }
 
         if pick_migrate_dir {
             match pick_native_folder_dialog_result("Chọn thư mục dữ liệu Zalo để nhập") {
-                FolderPick::Picked(src_dir) => {
-                    let db_path = crate::store::db_path_for_account(&self.user_uin);
-                    match crate::store::import_history_from_path(&src_dir, &db_path) {
-                        Ok(summary) => {
-                            let t_cnt = summary.threads_imported;
-                            let m_cnt = summary.messages_imported;
-                            crate::store::load_history_into_threads(
-                                &db_path,
-                                &mut self.threads,
-                                crate::store::MessageStore::PRELOAD_MSGS,
-                            );
-                            self.persist_threads_async();
-                            self.show_toast(format!(
-                                "✅ Đã nhập {m_cnt} tin nhắn từ {t_cnt} hội thoại vào {db_path}"
-                            ));
-                        }
-                        Err(e) => {
-                            self.show_toast(format!("⚠️ Lỗi nhập lịch sử: {e}"));
-                        }
-                    }
-                }
+                FolderPick::Picked(src_dir) => self.start_history_import(ctx, src_dir),
                 FolderPick::LaunchFailed(e) => self.show_toast(format!("⚠️ {e}")),
                 FolderPick::Cancelled => {}
             }
