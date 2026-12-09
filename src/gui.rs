@@ -4709,6 +4709,7 @@ impl ZaloGuiApp {
                         let mut watch_toasts: Vec<String> = Vec::new();
                         let mut script_msg_pending: Vec<(String, Vec<ChatMessage>)> = Vec::new();
                         let now_ts = crate::login::unix_now() as i64;
+                        let recent_cutoff_ms = now_ts.saturating_sub(300).saturating_mul(1000);
                         for mut nt in updates {
                             let settings_muted_until = crate::unread::active_mute_until(
                                 &self.settings.muted_threads,
@@ -4849,6 +4850,10 @@ impl ZaloGuiApp {
                                                 if !is_thread_muted
                                                     && !parked
                                                     && !is_history_delivery
+                                                    && !startup_summaries
+                                                    && existing.messages.last().is_none_or(|m| {
+                                                        m.ts == 0 || m.ts >= recent_cutoff_ms
+                                                    })
                                                 {
                                                     new_incoming_alert = true;
                                                     if let Some((_, sender_raw, text_raw)) =
@@ -5029,8 +5034,14 @@ impl ZaloGuiApp {
                                 }
                                 if !parked
                                     && !is_thread_muted
+                                    && !startup_summaries
+                                    && !is_history_delivery
                                     && inc_cnt > 0
                                     && (nt.id != active_tid || !is_focused)
+                                    && nt
+                                        .messages
+                                        .last()
+                                        .is_none_or(|m| m.ts == 0 || m.ts >= recent_cutoff_ms)
                                 {
                                     new_incoming_alert = true;
                                     if let Some((_, sender_raw, text_raw)) =
@@ -5070,7 +5081,10 @@ impl ZaloGuiApp {
                                 self.show_toast(toast);
                             }
                         }
-                        let notify = new_incoming_alert && self.settings.enable_notifications;
+                        let notify = !startup_summaries
+                            && !is_history_delivery
+                            && new_incoming_alert
+                            && self.settings.enable_notifications;
                         if notify {
                             if self.settings.play_notification_sound {
                                 crate::media::play_notification_chime();
