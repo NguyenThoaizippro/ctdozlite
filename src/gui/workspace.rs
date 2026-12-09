@@ -4804,7 +4804,7 @@ impl ZaloGuiApp {
                                 self.show_toast(m);
                             }
                             if let Some((tid, reference)) = self.group_jump_pending.take() {
-                                let index = self
+                                let mut index = self
                                     .threads
                                     .iter()
                                     .find(|t| t.id == tid)
@@ -4814,7 +4814,33 @@ impl ZaloGuiApp {
                                             &reference,
                                         )
                                     });
-                                if index.is_some() {
+                                // If not in the currently hydrated RAM slice, immediately load more
+                                // history from local SQLite (~2ms) before giving up.
+                                if index.is_none() && !self.user_uin.is_empty() {
+                                    let db_path =
+                                        crate::store::db_path_for_account(&self.user_uin);
+                                    if let Ok(store) = crate::store::MessageStore::open(&db_path) {
+                                        if let Some(thread) =
+                                            self.threads.iter_mut().find(|t| t.id == tid)
+                                        {
+                                            let _ = store.hydrate_single_thread(thread, 5000);
+                                            index = crate::message_navigation::unique_reference_index(
+                                                &thread.messages,
+                                                &reference,
+                                            );
+                                        }
+                                    }
+                                }
+                                if let Some(idx) = index {
+                                    // Ensure the chat render window includes the target row.
+                                    if let Some(thread) = self.threads.iter().find(|t| t.id == tid) {
+                                        let needed = thread.messages.len().saturating_sub(idx) + 20;
+                                        if self.chat_render_window.0 != tid
+                                            || self.chat_render_window.1 < needed
+                                        {
+                                            self.chat_render_window = (tid.clone(), needed);
+                                        }
+                                    }
                                     self.filter_starred_only = false;
                                     self.in_chat_search_open = false;
                                     self.in_chat_search_query.clear();
@@ -4827,7 +4853,7 @@ impl ZaloGuiApp {
                                     });
                                     ctx.request_repaint();
                                 } else {
-                                    self.show_toast("Chưa tải tin nhắn gốc — hãy tải thêm lịch sử rồi thử lại.");
+                                    self.show_toast("Tin nhắn ghim này chưa có trong lịch sử trên máy — hãy đồng bộ thêm tin nhắn cũ từ điện thoại.");
                                 }
                             }
 
