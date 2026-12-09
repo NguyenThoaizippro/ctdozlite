@@ -6910,19 +6910,16 @@ impl ZaloGuiApp {
                     self.persist_threads_async();
                 }
                 GuiEvent::PinnedSnapshotSynced(pinned_ids) => {
+                    // Replace local pinned list with the authoritative server snapshot so
+                    // conversations unpinned on mobile/PC don't stay pinned forever.
+                    let mut synced = Vec::with_capacity(pinned_ids.len());
                     for pid in &pinned_ids {
-                        let clean = pid
-                            .trim_start_matches("group_")
-                            .trim_start_matches('g')
-                            .trim_start_matches('G')
-                            .trim_start_matches('u')
-                            .trim_start_matches('U')
-                            .trim()
-                            .to_string();
-                        if !clean.is_empty() && !self.settings.pinned_threads.contains(&clean) {
-                            self.settings.pinned_threads.push(clean);
+                        let trimmed = pid.trim().to_string();
+                        if !trimmed.is_empty() && !synced.contains(&trimmed) {
+                            synced.push(trimmed);
                         }
                     }
+                    self.settings.pinned_threads = synced;
                     crate::chat::apply_pinned_threads(&mut self.threads, &pinned_ids);
                     self.settings.save();
                     self.persist_threads_async();

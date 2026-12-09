@@ -465,7 +465,7 @@ pub fn encode_mono_mp3_16k(pcm_mono_16k: &[f32]) -> Result<Vec<u8>> {
         anyhow::bail!("Không có mẫu âm thanh để encode");
     }
     let mut enc = rusty_mp3::Mp3Encoder::new(rusty_mp3::Mp3EncoderConfig {
-        bitrate_kbps: 64,
+        bitrate_kbps: 128,
         vbr_quality: None,
     });
     enc.push_pcm_f32(pcm_mono_16k, 1, 16000)

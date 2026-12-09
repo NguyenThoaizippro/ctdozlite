@@ -2149,7 +2149,14 @@ fn run_media_loop(
     }
 
     let mut encoder = match Encoder::new(SAMPLE_RATE, OpusChannels::Mono, opus::Application::Voip) {
-        Ok(e) => e,
+        Ok(mut e) => {
+            // Tune wideband VoIP encoder for clearer voice & packet-loss resilience (#160).
+            let _ = e.set_bitrate(opus::Bitrate::Bits(32_000));
+            let _ = e.set_vbr(true);
+            let _ = e.set_inband_fec(true);
+            let _ = e.set_packet_loss_perc(10);
+            e
+        }
         Err(e) => {
             eprintln!("media: encoder err {e}");
             return;
