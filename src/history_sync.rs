@@ -887,24 +887,53 @@ where
                         break;
                     };
                     let chunk_deadline = std::time::Instant::now() + Duration::from_secs(90);
+                    let mut last_activity = std::time::Instant::now();
+                    let mut last_chunk_count = 0usize;
                     let mut chunk_ok = false;
                     while std::time::Instant::now() < chunk_deadline {
                         if PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
                             break;
                         }
-                        let done = is_sync_v2_last_seen()
-                            && sync_v2_inflight_count() == 0
-                            && pending_sync_v2_batch_count(&next_sid) == 0;
+                        let cur_count = sync_v2_imported_count();
+                        if cur_count != last_chunk_count {
+                            last_chunk_count = cur_count;
+                            last_activity = std::time::Instant::now();
+                            on_progress(
+                                pct,
+                                format!(
+                                    "📲 Đang đồng bộ lô {}/{} từ điện thoại (đã tải {} tin)…",
+                                    chunk_idx + 1,
+                                    total_chunks,
+                                    total_v2_imported + cur_count
+                                ),
+                            );
+                        }
+                        let inflight = sync_v2_inflight_count();
+                        let pending = pending_sync_v2_batch_count(&next_sid);
+                        if inflight > 0 || pending > 0 {
+                            last_activity = std::time::Instant::now();
+                        }
+                        let idle_done = last_chunk_count > 0
+                            && inflight == 0
+                            && pending == 0
+                            && last_activity.elapsed() >= Duration::from_secs(8);
+                        let empty_idle = last_chunk_count == 0
+                            && inflight == 0
+                            && pending == 0
+                            && last_activity.elapsed() >= Duration::from_secs(12);
+                        let done = (is_sync_v2_last_seen() && inflight == 0 && pending == 0)
+                            || idle_done
+                            || empty_idle;
                         if done {
                             chunk_ok = true;
-                            tokio::time::sleep(Duration::from_millis(600)).await;
+                            tokio::time::sleep(Duration::from_millis(400)).await;
                             let _ = sync_v2_batch_lock().lock().await;
                             break;
                         }
                         if let Some(st) = last_mobile_sync_status().as_deref() {
                             if st.contains("thành công") {
                                 chunk_ok = true;
-                                tokio::time::sleep(Duration::from_millis(600)).await;
+                                tokio::time::sleep(Duration::from_millis(400)).await;
                                 let _ = sync_v2_batch_lock().lock().await;
                                 break;
                             }
