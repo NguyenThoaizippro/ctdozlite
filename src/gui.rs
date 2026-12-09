@@ -2311,6 +2311,7 @@ pub struct ZaloGuiApp {
     failed_sticker_packs: HashSet<u64>,
     pinned_sticker_packs: Vec<(u64, String)>,
     board_pins_by_thread: HashMap<String, Vec<crate::chat::BoardTopic>>,
+    board_pins_fetched_at: HashMap<String, std::time::Instant>,
     sticker_search_query: String,
     sticker_search_results: Vec<crate::chat::StickerItem>,
     sticker_search_loading: bool,
@@ -2802,6 +2803,7 @@ impl ZaloGuiApp {
                 .map(|&(cid, title)| (cid, title.to_string()))
                 .collect(),
             board_pins_by_thread: HashMap::new(),
+            board_pins_fetched_at: HashMap::new(),
             sticker_search_query: String::new(),
             sticker_search_results: Vec::new(),
             sticker_search_loading: false,
@@ -4005,12 +4007,33 @@ impl ZaloGuiApp {
         }
     }
 
-    /// Re-read the pinned board of the open thread, throttled.
-    ///
-    /// Parked for now: `friendboard/list` rejects the request shapes we can build (error 114), so
-    /// polling only produced a toast on every thread switch. The read-back will come from the
-    /// socket control events (`pin_message` / `unpin_topic`) instead.
-    fn maybe_refresh_board_pins(&mut self) {}
+    /// Re-read the pinned board of the open thread, throttled per thread (30s).
+    pub(super) fn maybe_refresh_board_pins(&mut self) {
+        if !self.is_logged_in {
+            return;
+        }
+        let Some(t) = self.threads.get(self.selected_thread_index) else {
+            return;
+        };
+        if t.id.is_empty() || t.id == "0" {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if self
+            .board_pins_fetched_at
+            .get(&t.id)
+            .is_some_and(|last| now.duration_since(*last) < Duration::from_secs(30))
+        {
+            return;
+        }
+        self.board_pins_fetched_at.insert(t.id.clone(), now);
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::RefreshBoardPins {
+                thread_id: t.id.clone(),
+                is_group: t.is_group,
+            });
+        }
+    }
 
     fn persist_threads_async(&self) {
         self.publish_known_threads();
