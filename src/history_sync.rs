@@ -285,19 +285,16 @@ pub fn decide_history_load_outcome(
 /// Returns `true` when selecting a thread should trigger a one-shot hydration from SQLite
 /// (and cloud for groups / Cloud của tôi).
 ///
-/// `already_hydrated` is tracked separately from `reached_start` so 1-1 DMs with `<= preload_limit`
-/// messages are hydrated once instead of re-triggering on every conversation switch.
+/// Message count is no evidence of hydration: a poll can leave a thread with dozens of rows
+/// around a hole (a stale preview block beside the newest page), and skipping the SQLite read
+/// then hid every stored message in between. `already_hydrated` keeps it to once per session.
 pub fn should_auto_hydrate_thread(
     switched_thread: bool,
     current_len: usize,
-    preload_limit: usize,
     already_hydrated: bool,
     reached_start: bool,
 ) -> bool {
-    (switched_thread || current_len == 0)
-        && current_len <= preload_limit
-        && !already_hydrated
-        && !reached_start
+    (switched_thread || current_len == 0) && !already_hydrated && !reached_start
 }
 
 /// The oldest server message id after a merge, or `None` when the page didn't move the cursor
@@ -563,6 +560,8 @@ where
         .to_string();
     let pub_key = generate_sync_public_key_for(&uin);
     let before_total: usize = threads.iter().map(|t| t.messages.len()).sum();
+    // Before any merge, as in `poll_new_messages`: the stale get-last-msgs block comes here too.
+    let anchors = chat::group_poll_anchors(threads);
     let mut warnings = Vec::new();
 
     if send_phone_prompt {
@@ -1079,7 +1078,7 @@ where
         "🔄 Đang đồng bộ tin nhắn các cuộc trò chuyện 1-1 & nhóm…".to_string(),
     );
     match chat::get_last_msgs(s, &[]).await {
-        Ok(response) => chat::merge_previews(threads, &response),
+        Ok(response) => chat::merge_last_msgs_previews(threads, &response, &anchors),
         Err(error) => warnings.push(format!(
             "Tải danh sách hội thoại: {}",
             sync_error_summary(&error)
@@ -1104,7 +1103,7 @@ where
             break;
         }
         match chat::get_last_msgs(s, chunk).await {
-            Ok(response) => chat::merge_previews(threads, &response),
+            Ok(response) => chat::merge_last_msgs_previews(threads, &response, &anchors),
             Err(error) => warnings.push(format!(
                 "Tải tin nhắn xem trước lô {}: {}",
                 idx + 1,
