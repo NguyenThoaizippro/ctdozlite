@@ -506,3 +506,25 @@ fn last_msgs_poll_compares_second_and_millisecond_timestamps_alike() {
     );
     assert!(ids(&threads[0]).contains(&"2001"));
 }
+
+fn rows(ids: &[&str]) -> Vec<ChatMessage> {
+    ids.iter().map(|id| message(id, "")).collect()
+}
+
+#[test]
+fn render_window_keeps_rows_merged_above_the_pinned_top_undrawn() {
+    // The window drew [c, d]; a merge added a, b above and e below.
+    let msgs = rows(&["a", "b", "c", "d", "e"]);
+    assert_eq!(
+        zalo_rust::message_navigation::render_limit_after_merge(&msgs, Some("c"), 2, 3),
+        3
+    );
+}
+
+#[test]
+fn render_window_grows_by_the_added_rows_without_a_pin() {
+    let msgs = rows(&["a", "b", "c"]);
+    let limit = zalo_rust::message_navigation::render_limit_after_merge;
+    assert_eq!(limit(&msgs, None, 1, 2), 3);
+    assert_eq!(limit(&msgs, Some("gone"), 1, 2), 3);
+}
