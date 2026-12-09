@@ -12244,8 +12244,13 @@ pub fn build_sync_v2_payload(
             })],
         )
     } else {
+        // Zalo's WS gateway silently drops `cmd 590` frames larger than ~4 KB (50 partitions
+        // ≈ 5.7 KB gets dropped with no `cmd=590` ack, whereas <=25 partitions ≈ 3 KB gets
+        // an immediate `err: 0` ack and triggers the iOS confirmation popup).
+        const MAX_SYNC_V2_QUERIES: usize = 25;
         let q: Vec<serde_json::Value> = partitions
             .iter()
+            .take(MAX_SYNC_V2_QUERIES)
             .map(|p| {
                 let partition_str = if p.starts_with("oneone/") || p.starts_with("group/") {
                     p.clone()
