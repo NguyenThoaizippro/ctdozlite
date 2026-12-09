@@ -116,15 +116,7 @@ pub(super) async fn handle_mobile_sync_controls(
         match sync_ev {
             crate::chat::MobileSyncControlEvent::TransferAfterLogin { temp_key } => {
                 crate::history_sync::set_latest_mobile_temp_key(&temp_key);
-                if trigger_sync_on_login {
-                    let known = crate::chat::load_threads_cache_for(&uin);
-                    if let Some(wtx) = WORKER_TX.get() {
-                        let _ = wtx.send(WorkerCmd::SyncPhoneMessages {
-                            threads: known,
-                            send_phone_prompt: false,
-                        });
-                    }
-                }
+                let _ = trigger_sync_on_login;
             }
             crate::chat::MobileSyncControlEvent::WaitingConfirmOnPhone { sync_id } => {
                 if !sync_id.is_empty()

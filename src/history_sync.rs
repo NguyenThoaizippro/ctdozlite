@@ -821,7 +821,11 @@ where
                             let _ = sync_v2_batch_lock().lock().await;
                         }
                         break;
-                    } else if st.contains("Lỗi") || st.contains("Không thể") || st.contains("thất bại") {
+                    } else if v2_sync_id.is_none()
+                        && (st.contains("Lỗi")
+                            || st.contains("Không thể")
+                            || st.contains("thất bại"))
+                    {
                         set_last_phone_sync_error(Some(st.to_string()));
                         on_progress(1.0, st.to_string());
                         break;
@@ -903,11 +907,6 @@ where
                                 tokio::time::sleep(Duration::from_millis(600)).await;
                                 let _ = sync_v2_batch_lock().lock().await;
                                 break;
-                            } else if st.contains("Lỗi")
-                                || st.contains("Không thể")
-                                || st.contains("thất bại")
-                            {
-                                break;
                             }
                         }
                         tokio::time::sleep(Duration::from_millis(350)).await;
@@ -923,13 +922,13 @@ where
                     crate::socket::send_sync_ack_delete(&next_sid, reason);
                     remove_sync_v2_session(&next_sid);
                     set_active_v2_sync_id(None);
-                    if !chunk_ok {
+                    if PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
                         break;
                     }
                 }
                 if total_v2_imported > 0 {
                     on_progress(
-                        0.95,
+                        1.0,
                         format!(
                             "🎉 Đã giải mã & đồng bộ thành công {} tin nhắn từ điện thoại!",
                             total_v2_imported
@@ -944,6 +943,27 @@ where
                 let _ = crate::chat::clean_sync(s, &pub_k).await;
             }
             clear_sync_keys();
+
+            // Tách biệt hoàn toàn Đồng bộ điện thoại khỏi Đồng bộ Nhóm/Cloud:
+            // khi Sync V2 từ điện thoại xong, trả kết quả ngay thay vì chạy tiếp 145 nhóm Cloud.
+            if was_v2_ok {
+                let db_path = store::db_path_for_account(&uin);
+                let mut hydrated = threads.clone();
+                if let Ok(Ok(h)) = tokio::task::spawn_blocking(move || -> Result<Vec<Thread>> {
+                    let st = MessageStore::open(&db_path)?;
+                    st.hydrate_threads(&mut hydrated, 200)?;
+                    Ok(hydrated)
+                })
+                .await
+                {
+                    *threads = h;
+                }
+                return Ok(PhoneSyncReport {
+                    added: total_v2_imported,
+                    active_threads: partitions.len(),
+                    warnings,
+                });
+            }
         } else if v2_sync_id.is_some() || v1_active {
             if !had_error && last_phone_sync_error().is_none() {
                 set_last_phone_sync_error(Some(
