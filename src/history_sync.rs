@@ -842,7 +842,9 @@ where
                 set_last_phone_sync_error(Some(error.clone()));
                 on_progress(1.0, error);
             }
-            // Xong (hoặc hết chờ) → 591 dọn session V2 hoặc clean/cancel V1.
+            // Xong lô đầu (hoặc hết chờ) → 591 dọn session V2 hoặc clean/cancel V1.
+            let was_v2_ok = ok && v2_sync_id.is_some();
+            let mut total_v2_imported = sync_v2_imported_count();
             if let Some(sid) = v2_sync_id.as_deref() {
                 let reason = if ok {
                     crate::socket::SYNC_DISPOSE_SUCCESS
@@ -855,6 +857,87 @@ where
                 remove_sync_v2_session(sid);
             }
             set_active_v2_sync_id(None);
+
+            // Nếu Sync V2 lô đầu thành công và còn >25 hội thoại, kéo tiếp từng lô 25 hội thoại
+            // (mỗi gói `cmd 590` ~3 KB dưới ngưỡng 4 KB của WS Zalo; iOS tự duyệt các lô kế tiếp).
+            if was_v2_ok && !cancelled && partitions.len() > 25 {
+                let chunks: Vec<&[String]> = partitions.chunks(25).collect();
+                let total_chunks = chunks.len();
+                for (chunk_idx, chunk) in chunks.iter().enumerate().skip(1) {
+                    if PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    reset_sync_v2_imported_count();
+                    set_last_mobile_sync_status(None);
+                    let pct = 0.55 + 0.38 * (chunk_idx as f32 / total_chunks as f32);
+                    on_progress(
+                        pct,
+                        format!(
+                            "📲 Đang đồng bộ lô {}/{} từ điện thoại (đã tải {} tin)…",
+                            chunk_idx + 1,
+                            total_chunks,
+                            total_v2_imported
+                        ),
+                    );
+                    let Some(next_sid) = start_sync_v2_session(s, chunk).await else {
+                        break;
+                    };
+                    let chunk_deadline = std::time::Instant::now() + Duration::from_secs(90);
+                    let mut chunk_ok = false;
+                    while std::time::Instant::now() < chunk_deadline {
+                        if PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let done = is_sync_v2_last_seen()
+                            && sync_v2_inflight_count() == 0
+                            && pending_sync_v2_batch_count(&next_sid) == 0;
+                        if done {
+                            chunk_ok = true;
+                            tokio::time::sleep(Duration::from_millis(600)).await;
+                            let _ = sync_v2_batch_lock().lock().await;
+                            break;
+                        }
+                        if let Some(st) = last_mobile_sync_status().as_deref() {
+                            if st.contains("thành công") {
+                                chunk_ok = true;
+                                tokio::time::sleep(Duration::from_millis(600)).await;
+                                let _ = sync_v2_batch_lock().lock().await;
+                                break;
+                            } else if st.contains("Lỗi")
+                                || st.contains("Không thể")
+                                || st.contains("thất bại")
+                            {
+                                break;
+                            }
+                        }
+                        tokio::time::sleep(Duration::from_millis(350)).await;
+                    }
+                    total_v2_imported += sync_v2_imported_count();
+                    let reason = if chunk_ok {
+                        crate::socket::SYNC_DISPOSE_SUCCESS
+                    } else if PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
+                        crate::socket::SYNC_DISPOSE_USER_CANCEL
+                    } else {
+                        crate::socket::SYNC_DISPOSE_ERROR
+                    };
+                    crate::socket::send_sync_ack_delete(&next_sid, reason);
+                    remove_sync_v2_session(&next_sid);
+                    set_active_v2_sync_id(None);
+                    if !chunk_ok {
+                        break;
+                    }
+                }
+                if total_v2_imported > 0 {
+                    on_progress(
+                        0.95,
+                        format!(
+                            "🎉 Đã giải mã & đồng bộ thành công {} tin nhắn từ điện thoại!",
+                            total_v2_imported
+                        ),
+                    );
+                }
+            }
+
             if cancelled && v1_active {
                 let _ = chat::cancel_phone_sync(s, &pub_key).await;
             } else if let Some(pub_k) = get_sync_public_key() {

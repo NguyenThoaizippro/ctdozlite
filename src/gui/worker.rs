@@ -3769,20 +3769,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                             &ctx_clone,
                                                         );
                                                         let sync_snapshot = list.clone();
-                                                        if session_matches_active(&s) {
+                                                            if session_matches_active(&s) {
                                                             let _ = gui_tx_clone
                                                                 .send(GuiEvent::ThreadsUpdated(list));
                                                             ctx_clone.request_repaint();
-
-                                                            // Automatically sync Cloud/Group messages upon login without spamming phone prompt (#73)
-                                                            if let Some(wtx) = WORKER_TX.get() {
-                                                                let _ = wtx.send(
-                                                                    WorkerCmd::SyncPhoneMessages {
-                                                                        threads: sync_snapshot,
-                                                                        send_phone_prompt: false,
-                                                                    },
-                                                                );
-                                                            }
                                                         }
 
                                                         let s_kw = s.clone();
@@ -7148,16 +7138,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     let _ = gui_tx_clone
                                                         .send(GuiEvent::ThreadsUpdated(list));
                                                     ctx_clone.request_repaint();
-
-                                                    // Automatically sync Cloud/Group messages upon password login without spamming phone prompt (#73)
-                                                    if let Some(wtx) = WORKER_TX.get() {
-                                                        let _ = wtx.send(
-                                                            WorkerCmd::SyncPhoneMessages {
-                                                                threads: sync_snapshot,
-                                                                send_phone_prompt: false,
-                                                            },
-                                                        );
-                                                    }
                                                 }
                                             }
                                         }
