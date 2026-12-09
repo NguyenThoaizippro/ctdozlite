@@ -6999,17 +6999,19 @@ pub async fn get_last_msgs(s: &Session, thread_ids: &[String]) -> Result<Value> 
     Ok(resp)
 }
 
-/// `GET /api/pinconvers/list` (cmd 12120) — pinned threads.
+/// `GET /api/pinconvers/list` (cmd 12120) — pinned threads (matches Zalo PC `getPinnedConversations`).
 pub async fn get_pinned(s: &Session) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    let path = format!("/api/pinconvers/list?{}", s.common_params());
+    let body = json!({ "imei": s.imei });
+    let params = s.encoded_params(&body)?;
+    let path = format!("/api/pinconvers/list?{}&params={params}", s.common_params());
     let resp = match s.get_endpoint("conversation", &path).await {
         Ok(v) => v,
         Err(_) => {
             let url = format!(
-                "{}/api/pinconvers/list?{}",
+                "{}/api/pinconvers/list?{}&params={params}",
                 s.domains.conversation,
                 s.common_params()
             );
@@ -7072,7 +7074,7 @@ pub fn parse_pinned_conversations(resp: &Value) -> Vec<String> {
     let mut check_array = |arr: &[Value]| {
         for item in arr {
             if let Some(id) = extract_pinned_id_from_value(item) {
-                if !out.contains(&id) {
+                if id != "m1" && !out.contains(&id) {
                     out.push(id);
                 }
             }
@@ -7084,6 +7086,7 @@ pub fn parse_pinned_conversations(resp: &Value) -> Vec<String> {
     } else if let Some(obj) = data_node.as_object() {
         for key in [
             "conversations",
+            "otherTabConvs",
             "pins",
             "pinned",
             "convs",

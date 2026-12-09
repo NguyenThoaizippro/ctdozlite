@@ -1587,24 +1587,24 @@ impl ZaloGuiApp {
                     filtered_indices.sort_by(|&a, &b| {
                         let ta = &self.threads[a];
                         let tb = &self.threads[b];
-                        let a_pinned = ta.name.contains("Cloud của tôi")
-                            || ta.presentation.pinned
-                            || self.settings.pinned_threads.contains(&ta.id)
-                            || crate::chat::is_pinned_in_list(
-                                &ta.id,
-                                ta.is_group,
-                                &self.settings.pinned_threads,
-                            );
-                        let b_pinned = tb.name.contains("Cloud của tôi")
-                            || tb.presentation.pinned
-                            || self.settings.pinned_threads.contains(&tb.id)
-                            || crate::chat::is_pinned_in_list(
-                                &tb.id,
-                                tb.is_group,
-                                &self.settings.pinned_threads,
-                            );
+                        let pin_pos = |t: &crate::chat::Thread| -> Option<usize> {
+                            self.settings.pinned_threads.iter().position(|pid| {
+                                crate::chat::is_pinned_in_list(
+                                    &t.id,
+                                    t.is_group,
+                                    std::slice::from_ref(pid),
+                                )
+                            })
+                        };
+                        let a_pos = pin_pos(ta);
+                        let b_pos = pin_pos(tb);
+                        let a_pinned = a_pos.is_some() || ta.presentation.pinned;
+                        let b_pinned = b_pos.is_some() || tb.presentation.pinned;
                         if a_pinned != b_pinned {
                             return b_pinned.cmp(&a_pinned);
+                        }
+                        if let (Some(pa), Some(pb)) = (a_pos, b_pos) {
+                            return pa.cmp(&pb);
                         }
                         let ts_a = ta
                             .messages
@@ -2699,7 +2699,13 @@ impl ZaloGuiApp {
                                 }
                                 self.show_toast("📌 Đã ghim hội thoại");
                             } else {
-                                self.settings.pinned_threads.retain(|x| x != &tid);
+                                self.settings.pinned_threads.retain(|x| {
+                                    !crate::chat::is_pinned_in_list(
+                                        &tid,
+                                        is_group,
+                                        std::slice::from_ref(x),
+                                    )
+                                });
                                 self.show_toast("Đã bỏ ghim hội thoại");
                             }
                             if let Some(th) = self.threads.iter_mut().find(|t| t.id == tid) {
@@ -3449,7 +3455,11 @@ impl ZaloGuiApp {
                                         d_unread_until,
                                         now_unix_drawer,
                                     );
-                                    let is_pinned = self.settings.pinned_threads.contains(d_id);
+                                    let is_pinned = crate::chat::is_pinned_in_list(
+                                        d_id,
+                                        d_is_group,
+                                        &self.settings.pinned_threads,
+                                    );
                                     let col_w = ((drawer_w - 24.0) / 4.0).max(58.0);
 
                                     ui.horizontal(|ui| {
@@ -3575,7 +3585,13 @@ impl ZaloGuiApp {
                                             if new_pin {
                                                 self.settings.pinned_threads.push(d_id.clone());
                                             } else {
-                                                self.settings.pinned_threads.retain(|x| x != d_id);
+                                                self.settings.pinned_threads.retain(|x| {
+                                                    !crate::chat::is_pinned_in_list(
+                                                        d_id,
+                                                        d_is_group,
+                                                        std::slice::from_ref(x),
+                                                    )
+                                                });
                                             }
                                             if let Some(th) =
                                                 self.threads.iter_mut().find(|t| &t.id == d_id)
