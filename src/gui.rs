@@ -2310,6 +2310,7 @@ pub struct ZaloGuiApp {
     loading_sticker_packs: HashSet<u64>,
     failed_sticker_packs: HashSet<u64>,
     pinned_sticker_packs: Vec<(u64, String)>,
+    board_pins_by_thread: HashMap<String, Vec<crate::chat::BoardTopic>>,
     sticker_search_query: String,
     sticker_search_results: Vec<crate::chat::StickerItem>,
     sticker_search_loading: bool,
@@ -2800,6 +2801,7 @@ impl ZaloGuiApp {
                 .iter()
                 .map(|&(cid, title)| (cid, title.to_string()))
                 .collect(),
+            board_pins_by_thread: HashMap::new(),
             sticker_search_query: String::new(),
             sticker_search_results: Vec::new(),
             sticker_search_loading: false,
@@ -7207,8 +7209,10 @@ impl ZaloGuiApp {
                         // Board read-back is parked (the list API rejects every shape we can build),
                         // so stay completely silent: a toast on each thread switch is unacceptable.
                     } else {
-                        // The server is authoritative: match each topic back to its bubble and drop
-                        // stale local pin flags inside this thread.
+                        // The server is authoritative: cache board topics and match each topic
+                        // back to its bubble, dropping stale local pin flags inside this thread.
+                        self.board_pins_by_thread
+                            .insert(thread_id.clone(), topics.clone());
                         let pinned_ids: Vec<String> =
                             topics.iter().map(|t| t.id.clone()).collect();
                         if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {

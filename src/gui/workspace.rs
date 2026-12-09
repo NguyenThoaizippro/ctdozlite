@@ -3195,12 +3195,60 @@ impl ZaloGuiApp {
                     .threads
                     .get(self.selected_thread_index)
                     .map(|t| {
-                        t.messages
-                            .iter()
-                            .rev()
-                            .filter(|m| m.is_pinned)
-                            .map(|m| (m.id.clone(), m.sender.clone(), m.text.clone(), m.time.clone()))
-                            .collect()
+                        if let Some(board_topics) = self.board_pins_by_thread.get(&t.id) {
+                            board_topics
+                                .iter()
+                                .map(|topic| {
+                                    let matched = t.messages.iter().find(|m| {
+                                        topic.msg_ids.iter().any(|id| {
+                                            id == &m.id
+                                                || (!m.client_message_id.is_empty()
+                                                    && id == &m.client_message_id)
+                                        })
+                                    });
+                                    let mid = matched
+                                        .map(|m| m.id.clone())
+                                        .or_else(|| topic.msg_ids.first().cloned())
+                                        .unwrap_or_else(|| topic.id.clone());
+                                    let sender = if !topic.sender.is_empty() {
+                                        topic.sender.clone()
+                                    } else {
+                                        matched
+                                            .map(|m| m.sender.clone())
+                                            .unwrap_or_else(|| "Tin nhắn ghim".to_string())
+                                    };
+                                    let text = if !topic.preview.is_empty() {
+                                        topic.preview.clone()
+                                    } else {
+                                        matched
+                                            .map(|m| {
+                                                if m.text.trim().is_empty()
+                                                    && m.kind
+                                                        == crate::message_model::MessageKind::Photo
+                                                {
+                                                    "📷 Ảnh".to_string()
+                                                } else {
+                                                    m.text.clone()
+                                                }
+                                            })
+                                            .unwrap_or_else(|| "Tin nhắn đã ghim".to_string())
+                                    };
+                                    let time = matched
+                                        .map(|m| m.time.clone())
+                                        .unwrap_or_default();
+                                    (mid, sender, text, time)
+                                })
+                                .collect()
+                        } else {
+                            t.messages
+                                .iter()
+                                .rev()
+                                .filter(|m| m.is_pinned)
+                                .map(|m| {
+                                    (m.id.clone(), m.sender.clone(), m.text.clone(), m.time.clone())
+                                })
+                                .collect()
+                        }
                     })
                     .unwrap_or_default();
 
@@ -6657,35 +6705,112 @@ impl ZaloGuiApp {
                                 }
                             });
                     }
-                    // 1b. Pinned Message Banner (hidden: parked until server sync is fully supported to avoid mock display)
-                    let pinned_msg_info: Option<(usize, String, String)> = None;
+                    // 1b. Pinned Message Banner (Zalo-style top bar backed by server board_pins_by_thread)
+                    let pinned_banner_info: Option<(Option<usize>, String, String, usize)> = self
+                        .threads
+                        .get(self.selected_thread_index)
+                        .and_then(|t| {
+                            if let Some(board_topics) = self.board_pins_by_thread.get(&t.id) {
+                                let first = board_topics.first()?;
+                                let matched_idx = t.messages.iter().position(|m| {
+                                    first.msg_ids.iter().any(|id| {
+                                        id == &m.id
+                                            || (!m.client_message_id.is_empty()
+                                                && id == &m.client_message_id)
+                                    })
+                                });
+                                let sender = if !first.sender.is_empty() {
+                                    first.sender.clone()
+                                } else {
+                                    matched_idx
+                                        .and_then(|i| t.messages.get(i))
+                                        .map(|m| m.sender.clone())
+                                        .unwrap_or_default()
+                                };
+                                let preview = if !first.preview.is_empty() {
+                                    first.preview.clone()
+                                } else {
+                                    matched_idx
+                                        .and_then(|i| t.messages.get(i))
+                                        .map(|m| {
+                                            if m.text.trim().is_empty()
+                                                && m.kind
+                                                    == crate::message_model::MessageKind::Photo
+                                            {
+                                                "📷 Ảnh".to_string()
+                                            } else {
+                                                m.text.clone()
+                                            }
+                                        })
+                                        .unwrap_or_else(|| "Tin nhắn đã ghim".to_string())
+                                };
+                                Some((matched_idx, sender, preview, board_topics.len()))
+                            } else {
+                                let pinned_count =
+                                    t.messages.iter().filter(|m| m.is_pinned).count();
+                                let (idx, m) = t
+                                    .messages
+                                    .iter()
+                                    .enumerate()
+                                    .rev()
+                                    .find(|(_, m)| m.is_pinned)?;
+                                let preview = if m.text.trim().is_empty()
+                                    && m.kind == crate::message_model::MessageKind::Photo
+                                {
+                                    "📷 Ảnh".to_string()
+                                } else {
+                                    m.text.clone()
+                                };
+                                Some((Some(idx), m.sender.clone(), preview, pinned_count))
+                            }
+                        });
 
                     let mut unpin_idx: Option<usize> = None;
-                    if let Some((pidx, psender, ptext)) = pinned_msg_info {
+                    if let Some((pidx_opt, psender, ptext, total_pins)) = pinned_banner_info {
+                        let summary_raw = if psender.is_empty() {
+                            ptext.replace('\n', " ")
+                        } else {
+                            format!("{psender}: {}", ptext.replace('\n', " "))
+                        };
+                        let summary = truncate_chars(&summary_raw, 90);
                         egui::Frame::none()
                             .fill(pal.bg_elevated)
-                            .stroke(Stroke::new(1.0_f32, pal.primary.linear_multiply(0.4)))
+                            .stroke(Stroke::new(1.0_f32, pal.border))
                             .inner_margin(Margin::symmetric(14.0, 7.0))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(
-                                        RichText::new(format!("{} Tin ghim:", lucide::PIN))
-                                            .size(12.5)
-                                            .color(pal.primary)
+                                        RichText::new(lucide::PIN)
+                                            .size(14.0)
+                                            .color(pal.primary),
+                                    );
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 1.0;
+                                        ui.label(
+                                            RichText::new(if total_pins > 1 {
+                                                format!("Tin nhắn (+{})", total_pins - 1)
+                                            } else {
+                                                "Tin nhắn".to_string()
+                                            })
+                                            .size(11.5)
+                                            .color(pal.text_secondary)
                                             .strong(),
-                                    );
-                                    ui.label(
-                                        RichText::new(format!("{psender}: {ptext}"))
-                                            .size(12.5)
-                                            .color(pal.text_primary),
-                                    );
+                                        );
+                                        ui.label(
+                                            RichText::new(summary)
+                                                .size(12.5)
+                                                .color(pal.text_primary),
+                                        );
+                                    });
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if ui
-                                            .small_button(format!("Bỏ ghim {}", lucide::X))
-                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                            .clicked()
-                                        {
-                                            unpin_idx = Some(pidx);
+                                        if let Some(pidx) = pidx_opt {
+                                            if ui
+                                                .small_button(format!("Bỏ ghim {}", lucide::X))
+                                                .on_hover_cursor(CursorIcon::PointingHand)
+                                                .clicked()
+                                            {
+                                                unpin_idx = Some(pidx);
+                                            }
                                         }
                                     });
                                 });
