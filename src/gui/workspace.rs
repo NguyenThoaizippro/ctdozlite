@@ -7335,8 +7335,8 @@ impl ZaloGuiApp {
                         self.status_msg = "Đã bỏ ghim tin nhắn".into();
                     }
 
-                    // 1c-0. GitHub Release Update Available Notification Banner
-                    if let Some(upd) = self.update_info.clone() {
+                    // 1c-0. GitHub Release Update Banner disabled on custom fork (use Settings to check manually).
+                    if let Some(upd) = Option::<super::UpdateCheckResult>::None {
                         if upd.has_update
                             && !self.update_banner_dismissed
                             && self.settings.skipped_update_version != upd.latest_version

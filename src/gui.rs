@@ -1752,7 +1752,7 @@ impl Default for AppSettings {
             thread_labels: HashMap::new(),
             chat_folders: Vec::new(),
             active_chat_folder: String::new(),
-            auto_check_updates: true,
+            auto_check_updates: false,
             skipped_update_version: String::new(),
             proxy_url: String::new(),
             multi_profile_name: "acc2".into(),
@@ -2788,8 +2788,9 @@ impl ZaloGuiApp {
             sticker_picker_open: false,
             sticker_tab: StickerTab::Popular,
             sticker_textures: HashMap::new(),
-            // 24 MB raw RGBA cap keeps macOS Apple Silicon Unified Memory GPU backing lean (~50-70 MB).
-            texture_lru: crate::media_resources::ResourceLru::new(24 * 1024 * 1024),
+            // 16 MB raw RGBA cap (~32 MB GPU backing on Apple Silicon Unified Memory)
+            // keeps visible avatars/photos crisp while minimizing IOAccelerator RAM.
+            texture_lru: crate::media_resources::ResourceLru::new(16 * 1024 * 1024),
             last_frame_textures: HashSet::new(),
             loading_stickers: HashSet::new(),
             failed_stickers: HashMap::new(),
@@ -3024,7 +3025,7 @@ impl ZaloGuiApp {
         #[cfg(windows)]
         worker::start_settings_writer(&gui_tx);
         spawn_session_worker(session, gui_tx, cc.egui_ctx.clone());
-        ensure_cjk_font(&cc.egui_ctx, thread_texts(&app.threads));
+        // Skip eager 22-53 MB CJK font loading on startup (loaded on demand when typing CJK).
 
         if let Some(wtx) = WORKER_TX.get() {
             if is_logged_in {
@@ -3032,7 +3033,7 @@ impl ZaloGuiApp {
             } else {
                 let _ = wtx.send(WorkerCmd::RequestQr);
             }
-            let _ = wtx.send(WorkerCmd::CheckForUpdates { silent: true });
+            // Background startup update check disabled on custom fork (use Settings manually if needed).
         }
         app
     }
@@ -4907,7 +4908,7 @@ impl ZaloGuiApp {
                     let parked = self.is_parked_in_windows_tray();
                     let parked_live = parked && live_delivery;
                     if !parked {
-                        ensure_cjk_font(ctx, thread_texts(&updates));
+                        // Skip eager 22-53 MB CJK font loading on bulk thread updates.
                     }
                     if self.is_logged_in && !updates.is_empty() {
                         self.flush_group_note_pending();
