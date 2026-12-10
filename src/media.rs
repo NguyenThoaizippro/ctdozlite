@@ -3217,13 +3217,47 @@ fn run_h264_ffmpeg_decoder(
 }
 
 /// Play a pleasant, zero-latency Zalo-style two-tone notification chime (`E5` -> `B5`) via a warm background thread.
+static NOTIFICATION_SOUND_NAME: Mutex<String> = Mutex::new(String::new());
+
+/// Configure the preferred macOS system sound effect name (e.g. `"Pop"`, `"Glass"`, `"Tink"`).
+pub fn set_notification_sound(name: &str) {
+    if let Ok(mut g) = NOTIFICATION_SOUND_NAME.lock() {
+        *g = name.trim().to_string();
+    }
+}
+
+/// Play a specific macOS system sound effect immediately (used by Settings preview).
+pub fn play_notification_chime_named(name: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let clean = match name.trim() {
+            "Pop" | "Glass" | "Tink" | "Ping" | "Hero" | "Purr" | "Submarine" | "Bottle"
+            | "Morse" | "Frog" | "Blow" | "Funk" => name.trim(),
+            _ => "Pop",
+        };
+        let path = format!("/System/Library/Sounds/{clean}.aiff");
+        let _ = std::process::Command::new("afplay")
+            .args(["-v", "0.65", &path])
+            .spawn();
+        return;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = name;
+        play_notification_chime();
+    }
+}
+
 pub fn play_notification_chime() {
     #[cfg(target_os = "macos")]
     {
-        // Play native macOS Glass.aiff chime (crisp, non-blocking, avoids harsh sine beep).
-        let _ = std::process::Command::new("afplay")
-            .args(["-v", "0.55", "/System/Library/Sounds/Glass.aiff"])
-            .spawn();
+        let chosen = NOTIFICATION_SOUND_NAME
+            .lock()
+            .ok()
+            .map(|g| g.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Pop".to_string());
+        play_notification_chime_named(&chosen);
         return;
     }
     #[cfg(not(target_os = "macos"))]

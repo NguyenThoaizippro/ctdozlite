@@ -1315,6 +1315,10 @@ pub struct UpdateCheckResult {
 }
 
 /// Compare semantic versions (`"v0.0.2"` > `"0.0.1"`).
+fn default_notification_sound() -> String {
+    "Pop".to_string()
+}
+
 pub(crate) fn default_quick_reply_items() -> Vec<String> {
     vec![
         "Anh/em đang bận chút, lát gọi lại nhé!".into(),
@@ -1618,6 +1622,8 @@ pub(crate) struct AppSettings {
     pub(crate) custom_bubble_in_bg: Option<String>,
     enable_notifications: bool,
     play_notification_sound: bool,
+    #[serde(default = "default_notification_sound")]
+    notification_sound: String,
     #[serde(default)]
     pub(crate) tray_bubble_mode: TrayBubbleMode,
     quick_messages_enabled: bool,
@@ -1722,6 +1728,7 @@ impl Default for AppSettings {
             custom_bubble_in_bg: None,
             enable_notifications: true,
             play_notification_sound: true,
+            notification_sound: default_notification_sound(),
             tray_bubble_mode: TrayBubbleMode::Full,
             quick_messages_enabled: true,
             quick_reply_enabled: true,
@@ -3022,6 +3029,7 @@ impl ZaloGuiApp {
             tx,
             ctx: cc.egui_ctx.clone(),
         };
+        crate::media::set_notification_sound(&app.settings.notification_sound);
         #[cfg(windows)]
         worker::start_settings_writer(&gui_tx);
         spawn_session_worker(session, gui_tx, cc.egui_ctx.clone());
@@ -5332,16 +5340,16 @@ impl ZaloGuiApp {
                                 self.show_toast(toast);
                             }
                         }
-                        // Suppress OS banners & chime when the user is already focused inside the app.
-                        let notify = !is_focused
-                            && !startup_summaries
+                        let allow_alert = !startup_summaries
                             && !is_history_delivery
                             && new_incoming_alert
                             && self.settings.enable_notifications;
+                        // Play sound for other chats even while focused; only show OS banners when unfocused.
+                        if allow_alert && self.settings.play_notification_sound {
+                            crate::media::play_notification_chime();
+                        }
+                        let notify = !is_focused && allow_alert;
                         if notify {
-                            if self.settings.play_notification_sound {
-                                crate::media::play_notification_chime();
-                            }
                             #[cfg(not(target_os = "windows"))]
                             crate::os_notify::notify_chat_batch(&chat_banners);
                             #[cfg(target_os = "windows")]

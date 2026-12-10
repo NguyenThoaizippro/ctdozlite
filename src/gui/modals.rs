@@ -4290,11 +4290,42 @@ impl ZaloGuiApp {
                                             settings_card_frame(pal).show(ui, |ui| {
                                                 ui.set_min_width(card_w);
                                                 ui.set_max_width(card_w);
-                                                ui.horizontal(|ui| {
-                                                    ui.label(RichText::new("Phát âm thanh khi có tin nhắn mới").color(pal.text_primary).size(13.2));
-                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                        render_toggle_switch(ui, &mut self.settings.play_notification_sound, pal);
+                                                ui.vertical(|ui| {
+                                                    ui.horizontal(|ui| {
+                                                        ui.label(RichText::new("Phát âm thanh khi có tin nhắn mới").color(pal.text_primary).size(13.2));
+                                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                            render_toggle_switch(ui, &mut self.settings.play_notification_sound, pal);
+                                                        });
                                                     });
+                                                    if self.settings.play_notification_sound {
+                                                        ui.add_space(8.0);
+                                                        ui.label(
+                                                            RichText::new("Chọn hiệu ứng âm thanh (bấm để nghe thử):")
+                                                                .color(pal.text_secondary)
+                                                                .size(12.0),
+                                                        );
+                                                        ui.add_space(4.0);
+                                                        ui.horizontal_wrapped(|ui| {
+                                                            for snd in [
+                                                                "Pop",
+                                                                "Glass",
+                                                                "Tink",
+                                                                "Ping",
+                                                                "Hero",
+                                                                "Purr",
+                                                                "Submarine",
+                                                                "Bottle",
+                                                            ] {
+                                                                let selected = self.settings.notification_sound == snd;
+                                                                if ui.selectable_label(selected, snd).clicked() {
+                                                                    self.settings.notification_sound = snd.to_string();
+                                                                    crate::media::set_notification_sound(snd);
+                                                                    crate::media::play_notification_chime_named(snd);
+                                                                    self.settings.save();
+                                                                }
+                                                            }
+                                                        });
+                                                    }
                                                 });
                                             });
                                             ui.add_space(14.0);
