@@ -784,6 +784,12 @@ pub enum WorkerCmd {
         url: String,
         file_name: String,
     },
+    SyncSingleThreadFromPhone {
+        thread: crate::chat::Thread,
+        from_ms: i64,
+        to_ms: i64,
+        limit: i64,
+    },
     FetchVideoThumbnail {
         key: String,
         url: String,
@@ -7459,6 +7465,45 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     .await
                                     .map_err(|e| e.to_string());
                                 let _ = gui_tx_clone.send(GuiEvent::SocialTimelineLoaded(res));
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::SyncSingleThreadFromPhone {
+                            mut thread,
+                            from_ms,
+                            to_ms,
+                            limit,
+                        } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let tname = thread.name.clone();
+                                match crate::history_sync::sync_single_thread_from_phone(
+                                    &s,
+                                    &mut thread,
+                                    from_ms,
+                                    to_ms,
+                                    limit,
+                                )
+                                .await
+                                {
+                                    Ok(count) => {
+                                        let _ = gui_tx_clone
+                                            .send(GuiEvent::ThreadsUpdated(vec![thread]));
+                                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(
+                                            format!(
+                                                "📲 Đồng bộ riêng \"{tname}\" xong: {count} tin nhắn từ điện thoại"
+                                            ),
+                                        ));
+                                    }
+                                    Err(e) => {
+                                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(
+                                            format!("⚠️ Đồng bộ riêng \"{tname}\" lỗi: {e}"),
+                                        ));
+                                    }
+                                }
                                 ctx_clone.request_repaint();
                             });
                         }

@@ -727,6 +727,119 @@ impl ZaloGuiApp {
                 self.local_pin_picker_open = false;
             }
         }
+        if let Some((sync_tid, sync_name, _sync_is_group)) = self.single_sync_modal.clone() {
+            let mut open = true;
+            let mut close_clicked = false;
+            let mut start_sync = false;
+            egui::Window::new("Đồng bộ riêng từ điện thoại")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .default_size(Vec2::new(360.0, 220.0))
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new(format!("Hội thoại: {sync_name}"))
+                            .size(13.0)
+                            .strong()
+                            .color(pal.text_primary),
+                    );
+                    ui.label(
+                        RichText::new("Chỉ kéo tin nhắn cũ của riêng hội thoại này từ iPhone (nhanh ~2–5 giây).")
+                            .size(11.5)
+                            .color(pal.text_secondary),
+                    );
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new("Khoảng thời gian:")
+                            .size(12.0)
+                            .strong()
+                            .color(pal.text_primary),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        for (idx, lbl) in [
+                            (0, "7 ngày"),
+                            (1, "30 ngày"),
+                            (2, "3 tháng"),
+                            (3, "1 năm"),
+                            (4, "Toàn bộ"),
+                        ] {
+                            ui.selectable_value(&mut self.single_sync_range_idx, idx, lbl);
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("Số tin tối đa:")
+                            .size(12.0)
+                            .strong()
+                            .color(pal.text_primary),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        for (idx, lbl) in [
+                            (0, "500 tin"),
+                            (1, "2,000 tin"),
+                            (2, "10,000 tin"),
+                            (3, "Tất cả"),
+                        ] {
+                            ui.selectable_value(&mut self.single_sync_limit_idx, idx, lbl);
+                        }
+                    });
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("📲 Đồng bộ từ điện thoại")
+                                        .size(12.5)
+                                        .color(Color32::WHITE)
+                                        .strong(),
+                                )
+                                .fill(pal.primary)
+                                .rounding(Rounding::same(6.0))
+                                .min_size(Vec2::new(180.0, 30.0)),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            start_sync = true;
+                        }
+                        if ui.button("Đóng").clicked() {
+                            close_clicked = true;
+                        }
+                    });
+                });
+            if start_sync {
+                let now_ms = (crate::login::unix_now() as i64).saturating_mul(1000);
+                let day_ms = 86_400_i64 * 1000;
+                let from_ms = match self.single_sync_range_idx {
+                    0 => now_ms.saturating_sub(7 * day_ms),
+                    1 => now_ms.saturating_sub(30 * day_ms),
+                    2 => now_ms.saturating_sub(90 * day_ms),
+                    3 => now_ms.saturating_sub(365 * day_ms),
+                    _ => 0,
+                };
+                let limit = match self.single_sync_limit_idx {
+                    0 => 500,
+                    1 => 2_000,
+                    2 => 10_000,
+                    _ => 100_000,
+                };
+                if let Some(thread) = self.threads.iter().find(|t| t.id == sync_tid).cloned() {
+                    if let Some(tx) = WORKER_TX.get() {
+                        let _ = tx.send(WorkerCmd::SyncSingleThreadFromPhone {
+                            thread,
+                            from_ms,
+                            to_ms: 9_007_199_254_740_991_i64,
+                            limit,
+                        });
+                    }
+                    self.show_toast(format!("📲 Đang đồng bộ riêng \"{sync_name}\" từ điện thoại…"));
+                }
+                self.single_sync_modal = None;
+            } else if !open || close_clicked {
+                self.single_sync_modal = None;
+            }
+        }
             self.render_wipe_confirm(ctx, pal);
             self.render_logout_confirm(ctx, pal);
             self.render_toast_overlay(ctx, pal);
@@ -811,6 +924,119 @@ impl ZaloGuiApp {
                 self.local_pin_picker_open = false;
             }
         }
+        if let Some((sync_tid, sync_name, _sync_is_group)) = self.single_sync_modal.clone() {
+            let mut open = true;
+            let mut close_clicked = false;
+            let mut start_sync = false;
+            egui::Window::new("Đồng bộ riêng từ điện thoại")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .default_size(Vec2::new(360.0, 220.0))
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new(format!("Hội thoại: {sync_name}"))
+                            .size(13.0)
+                            .strong()
+                            .color(pal.text_primary),
+                    );
+                    ui.label(
+                        RichText::new("Chỉ kéo tin nhắn cũ của riêng hội thoại này từ iPhone (nhanh ~2–5 giây).")
+                            .size(11.5)
+                            .color(pal.text_secondary),
+                    );
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new("Khoảng thời gian:")
+                            .size(12.0)
+                            .strong()
+                            .color(pal.text_primary),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        for (idx, lbl) in [
+                            (0, "7 ngày"),
+                            (1, "30 ngày"),
+                            (2, "3 tháng"),
+                            (3, "1 năm"),
+                            (4, "Toàn bộ"),
+                        ] {
+                            ui.selectable_value(&mut self.single_sync_range_idx, idx, lbl);
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("Số tin tối đa:")
+                            .size(12.0)
+                            .strong()
+                            .color(pal.text_primary),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        for (idx, lbl) in [
+                            (0, "500 tin"),
+                            (1, "2,000 tin"),
+                            (2, "10,000 tin"),
+                            (3, "Tất cả"),
+                        ] {
+                            ui.selectable_value(&mut self.single_sync_limit_idx, idx, lbl);
+                        }
+                    });
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("📲 Đồng bộ từ điện thoại")
+                                        .size(12.5)
+                                        .color(Color32::WHITE)
+                                        .strong(),
+                                )
+                                .fill(pal.primary)
+                                .rounding(Rounding::same(6.0))
+                                .min_size(Vec2::new(180.0, 30.0)),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            start_sync = true;
+                        }
+                        if ui.button("Đóng").clicked() {
+                            close_clicked = true;
+                        }
+                    });
+                });
+            if start_sync {
+                let now_ms = (crate::login::unix_now() as i64).saturating_mul(1000);
+                let day_ms = 86_400_i64 * 1000;
+                let from_ms = match self.single_sync_range_idx {
+                    0 => now_ms.saturating_sub(7 * day_ms),
+                    1 => now_ms.saturating_sub(30 * day_ms),
+                    2 => now_ms.saturating_sub(90 * day_ms),
+                    3 => now_ms.saturating_sub(365 * day_ms),
+                    _ => 0,
+                };
+                let limit = match self.single_sync_limit_idx {
+                    0 => 500,
+                    1 => 2_000,
+                    2 => 10_000,
+                    _ => 100_000,
+                };
+                if let Some(thread) = self.threads.iter().find(|t| t.id == sync_tid).cloned() {
+                    if let Some(tx) = WORKER_TX.get() {
+                        let _ = tx.send(WorkerCmd::SyncSingleThreadFromPhone {
+                            thread,
+                            from_ms,
+                            to_ms: 9_007_199_254_740_991_i64,
+                            limit,
+                        });
+                    }
+                    self.show_toast(format!("📲 Đang đồng bộ riêng \"{sync_name}\" từ điện thoại…"));
+                }
+                self.single_sync_modal = None;
+            } else if !open || close_clicked {
+                self.single_sync_modal = None;
+            }
+        }
             self.render_wipe_confirm(ctx, pal);
             self.render_logout_confirm(ctx, pal);
             self.render_toast_overlay(ctx, pal);
@@ -826,12 +1052,15 @@ impl ZaloGuiApp {
             self.render_hidden_pin_modal(ctx, pal);
             return;
         }
-        // 2. CONVERSATION LIST SIDEBAR (Responsive width, auto-adapts on resize)
+        // 2. CONVERSATION LIST SIDEBAR (Responsive width, smooth drag-resizable divider)
+        ctx.style_mut(|s| {
+            s.interaction.resize_grab_radius_side = 7.0;
+        });
         let (sidebar_id, sidebar_min_w, sidebar_max_w) = if sidebar_is_rail {
             ("conversation_sidebar_narrow", 68.0_f32, 68.0_f32)
         } else {
-            let min_w = (screen_w * 0.28).clamp(200.0, 240.0);
-            let max_w = (screen_w - left_rail_w - 320.0).clamp(min_w, 420.0);
+            let min_w = 220.0_f32;
+            let max_w = (screen_w - left_rail_w - 280.0).clamp(min_w, 520.0);
             ("conversation_sidebar", min_w, max_w)
         };
         let sidebar_safe_max_w = sidebar_max_w.max(sidebar_min_w);
@@ -850,7 +1079,6 @@ impl ZaloGuiApp {
                     .stroke(Stroke::new(1.0_f32, pal.border)),
             )
             .show(ctx, |ui| {
-                ui.set_min_width(ui.available_width());
                 egui::Frame::none()
                     .inner_margin(Margin {
                         left: if sidebar_is_rail { 4.0 } else { 12.0 },
@@ -3976,19 +4204,11 @@ impl ZaloGuiApp {
                                                 ctx.request_repaint();
                                             }
                                             if should_sync {
-                                                self.history_reached_start.remove(d_id.as_str());
-                                                self.hydrated_threads.remove(d_id.as_str());
-                                                self.hydrating_threads.remove(d_id.as_str());
-                                                if let Some(tx) = WORKER_TX.get() {
-                                                    let _ = tx.send(WorkerCmd::RefreshThreads);
-                                                    let _ = tx.send(WorkerCmd::LoadGroupHistory {
-                                                        group_id: d_id.clone(),
-                                                        is_group: d_is_group,
-                                                        have: d_msg_count,
-                                                        user_initiated: true,
-                                                    });
-                                                }
-                                                self.show_toast("Đang đồng bộ dữ liệu hội thoại…");
+                                                self.single_sync_modal = Some((
+                                                    d_id.clone(),
+                                                    d_name.clone(),
+                                                    d_is_group,
+                                                ));
                                             }
                                         }
                                     });
@@ -4019,19 +4239,11 @@ impl ZaloGuiApp {
                                                     .on_hover_cursor(CursorIcon::PointingHand)
                                                     .clicked()
                                                 {
-                                                    self.history_reached_start.remove(d_id.as_str());
-                                                    self.hydrated_threads.remove(d_id.as_str());
-                                                    self.hydrating_threads.remove(d_id.as_str());
-                                                    if let Some(tx) = WORKER_TX.get() {
-                                                        let _ = tx.send(WorkerCmd::RefreshThreads);
-                                                        let _ = tx.send(WorkerCmd::LoadGroupHistory {
-                                                            group_id: d_id.clone(),
-                                                            is_group: d_is_group,
-                                                            have: d_msg_count,
-                                                            user_initiated: true,
-                                                        });
-                                                    }
-                                                    self.show_toast("Đang đồng bộ lịch sử hội thoại…");
+                                                    self.single_sync_modal = Some((
+                                                        d_id.clone(),
+                                                        d_name.clone(),
+                                                        d_is_group,
+                                                    ));
                                                 }
 
                                                 let star_active = self.filter_starred_only;
@@ -10263,6 +10475,119 @@ impl ZaloGuiApp {
                 });
             if !open {
                 self.local_pin_picker_open = false;
+            }
+        }
+        if let Some((sync_tid, sync_name, _sync_is_group)) = self.single_sync_modal.clone() {
+            let mut open = true;
+            let mut close_clicked = false;
+            let mut start_sync = false;
+            egui::Window::new("Đồng bộ riêng từ điện thoại")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .default_size(Vec2::new(360.0, 220.0))
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new(format!("Hội thoại: {sync_name}"))
+                            .size(13.0)
+                            .strong()
+                            .color(pal.text_primary),
+                    );
+                    ui.label(
+                        RichText::new("Chỉ kéo tin nhắn cũ của riêng hội thoại này từ iPhone (nhanh ~2–5 giây).")
+                            .size(11.5)
+                            .color(pal.text_secondary),
+                    );
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new("Khoảng thời gian:")
+                            .size(12.0)
+                            .strong()
+                            .color(pal.text_primary),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        for (idx, lbl) in [
+                            (0, "7 ngày"),
+                            (1, "30 ngày"),
+                            (2, "3 tháng"),
+                            (3, "1 năm"),
+                            (4, "Toàn bộ"),
+                        ] {
+                            ui.selectable_value(&mut self.single_sync_range_idx, idx, lbl);
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("Số tin tối đa:")
+                            .size(12.0)
+                            .strong()
+                            .color(pal.text_primary),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        for (idx, lbl) in [
+                            (0, "500 tin"),
+                            (1, "2,000 tin"),
+                            (2, "10,000 tin"),
+                            (3, "Tất cả"),
+                        ] {
+                            ui.selectable_value(&mut self.single_sync_limit_idx, idx, lbl);
+                        }
+                    });
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("📲 Đồng bộ từ điện thoại")
+                                        .size(12.5)
+                                        .color(Color32::WHITE)
+                                        .strong(),
+                                )
+                                .fill(pal.primary)
+                                .rounding(Rounding::same(6.0))
+                                .min_size(Vec2::new(180.0, 30.0)),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            start_sync = true;
+                        }
+                        if ui.button("Đóng").clicked() {
+                            close_clicked = true;
+                        }
+                    });
+                });
+            if start_sync {
+                let now_ms = (crate::login::unix_now() as i64).saturating_mul(1000);
+                let day_ms = 86_400_i64 * 1000;
+                let from_ms = match self.single_sync_range_idx {
+                    0 => now_ms.saturating_sub(7 * day_ms),
+                    1 => now_ms.saturating_sub(30 * day_ms),
+                    2 => now_ms.saturating_sub(90 * day_ms),
+                    3 => now_ms.saturating_sub(365 * day_ms),
+                    _ => 0,
+                };
+                let limit = match self.single_sync_limit_idx {
+                    0 => 500,
+                    1 => 2_000,
+                    2 => 10_000,
+                    _ => 100_000,
+                };
+                if let Some(thread) = self.threads.iter().find(|t| t.id == sync_tid).cloned() {
+                    if let Some(tx) = WORKER_TX.get() {
+                        let _ = tx.send(WorkerCmd::SyncSingleThreadFromPhone {
+                            thread,
+                            from_ms,
+                            to_ms: 9_007_199_254_740_991_i64,
+                            limit,
+                        });
+                    }
+                    self.show_toast(format!("📲 Đang đồng bộ riêng \"{sync_name}\" từ điện thoại…"));
+                }
+                self.single_sync_modal = None;
+            } else if !open || close_clicked {
+                self.single_sync_modal = None;
             }
         }
         self.render_wipe_confirm(ctx, pal);

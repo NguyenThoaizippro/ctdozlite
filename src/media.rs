@@ -3218,6 +3218,16 @@ fn run_h264_ffmpeg_decoder(
 
 /// Play a pleasant, zero-latency Zalo-style two-tone notification chime (`E5` -> `B5`) via a warm background thread.
 pub fn play_notification_chime() {
+    #[cfg(target_os = "macos")]
+    {
+        // Play native macOS Glass.aiff chime (crisp, non-blocking, avoids harsh sine beep).
+        let _ = std::process::Command::new("afplay")
+            .args(["-v", "0.55", "/System/Library/Sounds/Glass.aiff"])
+            .spawn();
+        return;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
     static CHIME_TX: std::sync::OnceLock<std::sync::mpsc::SyncSender<()>> =
         std::sync::OnceLock::new();
     let tx = CHIME_TX.get_or_init(|| {
@@ -3277,4 +3287,5 @@ pub fn play_notification_chime() {
         tx
     });
     let _ = tx.try_send(());
+    }
 }

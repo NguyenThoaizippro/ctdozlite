@@ -481,6 +481,118 @@ where
     Ok((report.added, report.active_threads))
 }
 
+/// Synchronize a single conversation directly from the user's phone via Sync V2 (`cmd 590`)
+/// using an explicit `[from_ms, to_ms]` timestamp window and message `limit`.
+pub async fn sync_single_thread_from_phone(
+    s: &Session,
+    thread: &mut Thread,
+    from_ms: i64,
+    to_ms: i64,
+    limit: i64,
+) -> Result<usize> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let uin = s
+        .login
+        .as_ref()
+        .map(|l| l.uin.as_str())
+        .unwrap_or_default()
+        .to_string();
+
+    let partitions = chat::resolve_thread_partitions(s, std::slice::from_ref(thread)).await;
+    if partitions.is_empty() {
+        anyhow::bail!("Không tìm được mã phân vùng (globalId) cho hội thoại này");
+    }
+
+    set_last_mobile_sync_status(None);
+    set_last_phone_sync_error(None);
+    reset_sync_v2_imported_count();
+
+    let sync_id = chat::wake_phone_sync_v2(s).await?;
+    let sent = chat::send_sync_v2_request_ranged(s, &sync_id, &partitions, from_ms, to_ms, limit)?;
+    if !sent {
+        let req_id = format!("req_12888_{}", crate::login::unix_now());
+        let payload = chat::build_sync_v2_payload_ranged(
+            s,
+            &sync_id,
+            &partitions,
+            from_ms,
+            to_ms,
+            limit,
+        )?;
+        let resp = chat::request_phone_sync_v2_http(s, &req_id, &payload).await?;
+        if resp.get("error_code").and_then(serde_json::Value::as_i64) != Some(0) {
+            set_active_v2_sync_id(None);
+            anyhow::bail!("Máy chủ từ chối yêu cầu đồng bộ riêng lẻ");
+        }
+    }
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(75);
+    let mut last_activity = std::time::Instant::now();
+    let mut last_count = 0usize;
+    let mut ok = false;
+    while std::time::Instant::now() < deadline {
+        let cur = sync_v2_imported_count();
+        if cur != last_count {
+            last_count = cur;
+            last_activity = std::time::Instant::now();
+        }
+        let inflight = sync_v2_inflight_count();
+        let pending = pending_sync_v2_batch_count(&sync_id);
+        if inflight > 0 || pending > 0 {
+            last_activity = std::time::Instant::now();
+        }
+        let idle_done = last_count > 0
+            && inflight == 0
+            && pending == 0
+            && last_activity.elapsed() >= Duration::from_secs(6);
+        let done = (is_sync_v2_last_seen() && inflight == 0 && pending == 0) || idle_done;
+        if done {
+            ok = true;
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let _ = sync_v2_batch_lock().lock().await;
+            break;
+        }
+        if let Some(st) = last_mobile_sync_status().as_deref() {
+            if st.contains("thành công") {
+                ok = true;
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                let _ = sync_v2_batch_lock().lock().await;
+                break;
+            }
+            if st.contains("từ chối") {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+
+    let imported = sync_v2_imported_count();
+    let reason = if ok || imported > 0 {
+        crate::socket::SYNC_DISPOSE_SUCCESS
+    } else {
+        crate::socket::SYNC_DISPOSE_ERROR
+    };
+    crate::socket::send_sync_ack_delete(&sync_id, reason);
+    remove_sync_v2_session(&sync_id);
+    set_active_v2_sync_id(None);
+    clear_sync_keys();
+
+    let db_path = store::db_path_for_account(&uin);
+    let mut hydrated = thread.clone();
+    if let Ok(Ok(h)) = tokio::task::spawn_blocking(move || -> Result<Thread> {
+        let st = MessageStore::open(&db_path)?;
+        st.hydrate_single_thread(&mut hydrated, 1000)?;
+        Ok(hydrated)
+    })
+    .await
+    {
+        *thread = h;
+    }
+    Ok(imported)
+}
+
 /// Open a Sync V2 session and dispatch the request over WebSocket (cmd 590) or HTTP (cmd 12888).
 async fn start_sync_v2_session(s: &Session, partitions: &[String]) -> Option<String> {
     match chat::wake_phone_sync_v2(s).await {

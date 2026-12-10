@@ -2318,6 +2318,9 @@ pub struct ZaloGuiApp {
     board_pins_fetched_at: HashMap<String, std::time::Instant>,
     local_pin_picker_open: bool,
     local_pin_picker_query: String,
+    single_sync_modal: Option<(String, String, bool)>,
+    single_sync_range_idx: usize,
+    single_sync_limit_idx: usize,
     last_ram_trim_at: std::time::Instant,
     sticker_search_query: String,
     sticker_search_results: Vec<crate::chat::StickerItem>,
@@ -2814,6 +2817,9 @@ impl ZaloGuiApp {
             board_pins_fetched_at: HashMap::new(),
             local_pin_picker_open: false,
             local_pin_picker_query: String::new(),
+            single_sync_modal: None,
+            single_sync_range_idx: 1,
+            single_sync_limit_idx: 1,
             last_ram_trim_at: std::time::Instant::now(),
             sticker_search_query: String::new(),
             sticker_search_results: Vec::new(),
@@ -5325,7 +5331,9 @@ impl ZaloGuiApp {
                                 self.show_toast(toast);
                             }
                         }
-                        let notify = !startup_summaries
+                        // Suppress OS banners & chime when the user is already focused inside the app.
+                        let notify = !is_focused
+                            && !startup_summaries
                             && !is_history_delivery
                             && new_incoming_alert
                             && self.settings.enable_notifications;

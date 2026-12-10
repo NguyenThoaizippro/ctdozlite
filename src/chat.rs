@@ -12365,6 +12365,18 @@ pub fn build_sync_v2_payload(
     sync_id: &str,
     partitions: &[String],
 ) -> Result<serde_json::Value> {
+    build_sync_v2_payload_ranged(s, sync_id, partitions, 0, 9_007_199_254_740_991_i64, 100_000_i64)
+}
+
+/// Build Sync V2 payload with explicit `[from_ms, to_ms]` timestamp range and per-partition `limit`.
+pub fn build_sync_v2_payload_ranged(
+    s: &Session,
+    sync_id: &str,
+    partitions: &[String],
+    from_ms: i64,
+    to_ms: i64,
+    limit: i64,
+) -> Result<serde_json::Value> {
     let temp_key = crate::history_sync::latest_mobile_temp_key();
     let keys = crate::history_sync::current_v2_keys()
         .map_err(|_| anyhow::anyhow!("chưa có khóa Sync V2 — gọi wake_phone_sync_v2 trước"))?;
@@ -12398,9 +12410,9 @@ pub fn build_sync_v2_payload(
                 };
                 json!({
                     "partition": partition_str,
-                    "from": 0,
-                    "to": 9_007_199_254_740_991_i64,
-                    "limit": 100_000_i64
+                    "from": from_ms,
+                    "to": to_ms,
+                    "limit": limit
                 })
             })
             .collect();
@@ -12649,7 +12661,19 @@ pub fn send_sync_v2_request_with_queries(
     sync_id: &str,
     noised_ids: &[String],
 ) -> Result<bool> {
-    let sync_data = build_sync_v2_payload(s, sync_id, noised_ids)?;
+    send_sync_v2_request_ranged(s, sync_id, noised_ids, 0, 9_007_199_254_740_991_i64, 100_000_i64)
+}
+
+/// Send `cmd 590` with explicit `[from_ms, to_ms]` time range and per-partition `limit`.
+pub fn send_sync_v2_request_ranged(
+    s: &Session,
+    sync_id: &str,
+    noised_ids: &[String],
+    from_ms: i64,
+    to_ms: i64,
+    limit: i64,
+) -> Result<bool> {
+    let sync_data = build_sync_v2_payload_ranged(s, sync_id, noised_ids, from_ms, to_ms, limit)?;
     crate::logger::log_sync(&format!(
         "590 payload: {}",
         sync_data.to_string().chars().take(600).collect::<String>()
