@@ -2797,7 +2797,7 @@ impl ZaloGuiApp {
             sticker_textures: HashMap::new(),
             // 16 MB raw RGBA cap (~32 MB GPU backing on Apple Silicon Unified Memory)
             // keeps visible avatars/photos crisp while minimizing IOAccelerator RAM.
-            texture_lru: crate::media_resources::ResourceLru::new(16 * 1024 * 1024),
+            texture_lru: crate::media_resources::ResourceLru::new(48 * 1024 * 1024),
             last_frame_textures: HashSet::new(),
             loading_stickers: HashSet::new(),
             failed_stickers: HashMap::new(),

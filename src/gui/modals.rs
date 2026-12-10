@@ -10537,7 +10537,14 @@ impl ZaloGuiApp {
                 .min(gallery_len.saturating_sub(half * 2 + 1));
             let end = (start + half * 2 + 1).min(gallery_len);
             (start..end)
-                .map(|i| (i, self.sticker_textures.get(&viewer.gallery[i].tex_key).cloned()))
+                .map(|i| {
+                    let key = &viewer.gallery[i].tex_key;
+                    let tex = self.sticker_textures.get(key).cloned();
+                    if tex.is_some() {
+                        crate::gui::mark_texture_used(key);
+                    }
+                    (i, tex)
+                })
                 .collect()
         } else {
             Vec::new()
@@ -12077,6 +12084,7 @@ impl ZaloGuiApp {
                             };
                             if let Some(tkey) = thumb_key.as_deref() {
                                 if let Some(tex) = self.sticker_textures.get(tkey) {
+                                    crate::gui::mark_texture_used(tkey);
                                     ui.add(
                                         egui::Image::new(tex)
                                             .fit_to_exact_size(Vec2::new(48.0, 48.0))
