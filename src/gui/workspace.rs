@@ -1443,11 +1443,18 @@ impl ZaloGuiApp {
                             }
                             ui.add_space(10.0);
 
+                            let avail_tab_w = ui.available_width();
+                            egui::ScrollArea::horizontal()
+                                .id_salt("sidebar_filter_tabs_scroll")
+                                .max_height(30.0)
+                                .scroll_bar_visibility(
+                                    egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                                )
+                                .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 let split_enabled = self.settings.split_priority_inbox;
-                                let avail_tab_w = ui.available_width();
-                                let compact_tabs = split_enabled && avail_tab_w < 275.0;
-                                let ultra_compact_tabs = split_enabled && avail_tab_w < 225.0;
+                                let compact_tabs = split_enabled && avail_tab_w < 330.0;
+                                let ultra_compact_tabs = split_enabled && avail_tab_w < 255.0;
                                 let tab_font_size = if ultra_compact_tabs {
                                     11.5
                                 } else if compact_tabs {
@@ -1685,35 +1692,20 @@ impl ZaloGuiApp {
                                             )
                                     })
                                     .count();
-                                if pinned_cnt > 0 {
-                                    let full_lbl = format!("Đã ghim ({pinned_cnt})");
-                                    let short_lbl = format!("Ghim ({pinned_cnt})");
-                                    let (full_w, short_w) = ui.fonts(|f| {
-                                        (
-                                            f.layout_no_wrap(full_lbl.clone(), FontId::proportional(11.0), pal.text_muted).size().x,
-                                            f.layout_no_wrap(short_lbl.clone(), FontId::proportional(11.0), pal.text_muted).size().x,
+                                if pinned_cnt > 0 && avail_tab_w >= 400.0 {
+                                    let short_lbl = format!("Đã ghim ({pinned_cnt})");
+                                    ui.add_space(6.0);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(short_lbl)
+                                                .size(11.0)
+                                                .color(pal.text_muted),
                                         )
-                                    });
-                                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                                        let avail = ui.available_width();
-                                        if avail >= full_w + 4.0 {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(full_lbl).size(11.0).color(pal.text_muted),
-                                                )
-                                                .wrap_mode(egui::TextWrapMode::Extend),
-                                            );
-                                        } else if avail >= short_w + 4.0 {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(short_lbl).size(11.0).color(pal.text_muted),
-                                                )
-                                                .wrap_mode(egui::TextWrapMode::Extend),
-                                            );
-                                        }
-                                    });
+                                        .wrap_mode(egui::TextWrapMode::Extend),
+                                    );
                                 }
                             });
+                                });
                             // Chat Folders (WaveA3): hàng tab thứ 2, scroll ngang.
                             // "" = Tất cả; mỗi folder hiện badge unread riêng.
                             if !self.settings.chat_folders.is_empty() {
@@ -2129,7 +2121,7 @@ impl ZaloGuiApp {
                                         .strong(),
                                 )
                                 .fill(pal.primary.linear_multiply(0.10))
-                                .stroke(Stroke::new(1.0, pal.primary.linear_multiply(0.35)))
+                                .stroke(Stroke::new(1.0_f32, pal.primary.linear_multiply(0.35)))
                                 .rounding(Rounding::same(6.0))
                                 .min_size(Vec2::new((ui.available_width() - 16.0).max(80.0), 28.0));
                                 if ui
