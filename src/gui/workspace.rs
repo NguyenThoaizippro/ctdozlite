@@ -1069,16 +1069,22 @@ impl ZaloGuiApp {
         } else {
             (screen_w * 0.30).clamp(sidebar_min_w, sidebar_safe_max_w)
         };
-        egui::SidePanel::left(sidebar_id)
+        let mut panel = egui::SidePanel::left(sidebar_id)
             .resizable(!sidebar_is_rail)
-            .default_width(sidebar_default_w)
-            .width_range(sidebar_min_w..=sidebar_safe_max_w)
             .frame(
                 egui::Frame::none()
                     .fill(pal.bg_sidebar)
                     .stroke(Stroke::new(1.0_f32, pal.border)),
-            )
-            .show(ctx, |ui| {
+            );
+        panel = if sidebar_is_rail {
+            panel.exact_width(68.0)
+        } else {
+            panel
+                .default_width(sidebar_default_w)
+                .width_range(sidebar_min_w..=sidebar_safe_max_w)
+        };
+        panel.show(ctx, |ui| {
+                ui.set_max_width(ui.available_width());
                 egui::Frame::none()
                     .inner_margin(Margin {
                         left: if sidebar_is_rail { 4.0 } else { 12.0 },
@@ -2113,7 +2119,7 @@ impl ZaloGuiApp {
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.add_space(4.0);
-                        if self.thread_filter == ThreadFilter::LocalPinned {
+                        if self.thread_filter == ThreadFilter::LocalPinned && !sidebar_is_rail {
                             ui.horizontal(|ui| {
                                 ui.add_space(8.0);
                                 let pick_btn = egui::Button::new(
