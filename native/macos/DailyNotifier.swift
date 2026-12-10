@@ -2,6 +2,11 @@ import AppKit
 import UserNotifications
 
 let bundleID = "com.ctdoteam1110.ctdozlite.notifications"
+struct ChatPayload: Decodable {
+    let title: String
+    let body: String
+    let sound: Bool
+}
 struct Payload: Decodable {
     let title: String
     let body: String
@@ -31,7 +36,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         let parent = helper.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         guard parent.pathExtension == "app", parent != helper else { completionHandler(); exit(0) }
         let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = false
+        configuration.activates = true
         configuration.addsToRecentItems = false
         NSWorkspace.shared.openApplication(at: parent, configuration: configuration) { _, _ in
             completionHandler()
@@ -51,7 +56,7 @@ if args == ["--self-test"] {
 guard Bundle.main.bundleIdentifier == bundleID, Bundle.main.bundleURL.pathExtension == "app" else {
     fputs("Notification helper bundle identity required\n", stderr); exit(2)
 }
-guard args.isEmpty || args == ["--status"] || args == ["--request"] || args == ["--notify"] else { exit(2) }
+guard args.isEmpty || args == ["--status"] || args == ["--request"] || args == ["--notify"] || args == ["--chat"] else { exit(2) }
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
 let center = UNUserNotificationCenter.current()
@@ -81,6 +86,28 @@ if args == ["--status"] {
         if payload.sound { content.sound = .default }
         let request = UNNotificationRequest(identifier: payload.id, content: content, trigger: nil)
         center.add(request) { error in finish(error == nil ? "submitted" : "failed", code: error == nil ? 0 : 3) }
+    }
+} else if args == ["--chat"] {
+    let data = FileHandle.standardInput.readData(ofLength: 4097)
+    guard data.count <= 4096, let payload = try? JSONDecoder().decode(ChatPayload.self, from: data) else { exit(2) }
+    func deliver() {
+        let content = UNMutableNotificationContent()
+        content.title = payload.title
+        content.body = payload.body
+        if payload.sound { content.sound = .default }
+        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        center.add(request) { error in finish(error == nil ? "submitted" : "failed", code: error == nil ? 0 : 3) }
+    }
+    center.getNotificationSettings { settings in
+        if authorized(settings.authorizationStatus) {
+            deliver()
+        } else if settings.authorizationStatus == .notDetermined {
+            center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                if granted { deliver() } else { finish("notAuthorized") }
+            }
+        } else {
+            finish("notAuthorized")
+        }
     }
 } else {
     // LaunchServices starts this bundle on notification click. No window or activation occurs.

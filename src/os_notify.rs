@@ -50,6 +50,36 @@ fn dispatch(title: &str, body: &str, linux_icon: &str, mac_sound: Option<&str>) 
 
     #[cfg(target_os = "macos")]
     {
+        // Prefer the bundled DailyNotifier.app (UNUserNotificationCenter) so clicking a
+        // notification activates CTDOZLite.app instead of launching Script Editor.
+        let helper_exe = std::env::current_exe().ok().and_then(|exe| {
+            let p = exe
+                .parent()?
+                .parent()?
+                .join("Helpers/DailyNotifier.app/Contents/MacOS/DailyNotifier");
+            p.is_file().then_some(p)
+        });
+        if let Some(helper) = helper_exe {
+            let payload = serde_json::json!({
+                "title": title,
+                "body": body,
+                "sound": mac_sound.is_some(),
+            })
+            .to_string();
+            if let Ok(mut child) = std::process::Command::new(helper)
+                .arg("--chat")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+            {
+                if let Some(mut stdin) = child.stdin.take() {
+                    use std::io::Write;
+                    let _ = stdin.write_all(payload.as_bytes());
+                }
+                return;
+            }
+        }
         let script = match mac_sound {
             Some(sound) => format!(
                 "display notification \"{}\" with title \"{}\" sound name \"{sound}\"",
