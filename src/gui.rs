@@ -1650,6 +1650,9 @@ pub(crate) struct AppSettings {
     mic_gain_percent: u32,
     // 8. Quản lý hội thoại (Context menu: Ghim, Phân loại, Tắt thông báo, Ẩn)
     pinned_threads: Vec<String>,
+    /// Local-only custom "Ghim" tab thread IDs (never synced to Zalo server).
+    #[serde(default)]
+    local_pinned_threads: Vec<String>,
     muted_threads: HashMap<String, i64>,
     hidden_threads: HashSet<String>,
     /// Nhãn phân loại thread (WaveA3 gán tay chuột phải). Sibling đang dùng nhưng thiếu khai báo.
@@ -1743,6 +1746,7 @@ impl Default for AppSettings {
             selected_camera_device: String::new(),
             mic_gain_percent: 100,
             pinned_threads: Vec::new(),
+            local_pinned_threads: Vec::new(),
             muted_threads: HashMap::new(),
             hidden_threads: HashSet::new(),
             thread_labels: HashMap::new(),
@@ -2312,6 +2316,9 @@ pub struct ZaloGuiApp {
     pinned_sticker_packs: Vec<(u64, String)>,
     board_pins_by_thread: HashMap<String, Vec<crate::chat::BoardTopic>>,
     board_pins_fetched_at: HashMap<String, std::time::Instant>,
+    local_pin_picker_open: bool,
+    local_pin_picker_query: String,
+    last_ram_trim_at: std::time::Instant,
     sticker_search_query: String,
     sticker_search_results: Vec<crate::chat::StickerItem>,
     sticker_search_loading: bool,
@@ -2778,7 +2785,8 @@ impl ZaloGuiApp {
             sticker_picker_open: false,
             sticker_tab: StickerTab::Popular,
             sticker_textures: HashMap::new(),
-            texture_lru: crate::media_resources::ResourceLru::new(64 * 1024 * 1024),
+            // 24 MB raw RGBA cap keeps macOS Apple Silicon Unified Memory GPU backing lean (~50-70 MB).
+            texture_lru: crate::media_resources::ResourceLru::new(24 * 1024 * 1024),
             last_frame_textures: HashSet::new(),
             loading_stickers: HashSet::new(),
             failed_stickers: HashMap::new(),
@@ -2804,6 +2812,9 @@ impl ZaloGuiApp {
                 .collect(),
             board_pins_by_thread: HashMap::new(),
             board_pins_fetched_at: HashMap::new(),
+            local_pin_picker_open: false,
+            local_pin_picker_query: String::new(),
+            last_ram_trim_at: std::time::Instant::now(),
             sticker_search_query: String::new(),
             sticker_search_results: Vec::new(),
             sticker_search_loading: false,
@@ -4035,12 +4046,65 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Trim RAM message buffers for inactive conversations (>7 days old → keep 1 preview msg;
+    /// active non-selected threads → keep at most 80 msgs). Full history stays safe in SQLite.
+    pub(super) fn maybe_trim_inactive_threads_ram(&mut self) {
+        let now = std::time::Instant::now();
+        if now.duration_since(self.last_ram_trim_at) < Duration::from_secs(20) {
+            return;
+        }
+        self.last_ram_trim_at = now;
+        let now_ms = (crate::login::unix_now() as i64).saturating_mul(1000);
+        let seven_days_ms = 7_i64 * 86_400 * 1000;
+        let cutoff_ms = now_ms.saturating_sub(seven_days_ms);
+
+        for (idx, t) in self.threads.iter_mut().enumerate() {
+            if idx == self.selected_thread_index {
+                continue;
+            }
+            if self.settings.local_pinned_threads.contains(&t.id) {
+                if t.messages.len() > 120 {
+                    let drop_n = t.messages.len() - 120;
+                    t.messages.drain(..drop_n);
+                    t.messages.shrink_to_fit();
+                }
+                continue;
+            }
+            let last_ts_raw = t.messages.last().map(|m| m.ts).unwrap_or(0);
+            let last_ts_ms = if last_ts_raw > 0 && last_ts_raw < 10_000_000_000 {
+                last_ts_raw * 1000
+            } else {
+                last_ts_raw
+            };
+            if last_ts_ms > 0 && last_ts_ms < cutoff_ms {
+                if t.messages.len() > 1 {
+                    let drop_n = t.messages.len() - 1;
+                    t.messages.drain(..drop_n);
+                    t.messages.shrink_to_fit();
+                }
+            } else if t.messages.len() > 80 {
+                let drop_n = t.messages.len() - 80;
+                t.messages.drain(..drop_n);
+                t.messages.shrink_to_fit();
+            }
+        }
+    }
+
     fn persist_threads_async(&self) {
         self.publish_known_threads();
         if self.user_uin.is_empty() {
             return;
         }
-        let snapshot = self.threads.clone();
+        // Only clone threads that actually hold messages (avoids full-list spike & fragmentation).
+        let snapshot: Vec<Thread> = self
+            .threads
+            .iter()
+            .filter(|t| !t.messages.is_empty())
+            .cloned()
+            .collect();
+        if snapshot.is_empty() {
+            return;
+        }
         if let Some(wtx) = WORKER_TX.get() {
             let _ = wtx.send(WorkerCmd::PersistThreads {
                 uin: self.user_uin.clone(),

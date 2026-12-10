@@ -242,6 +242,7 @@ impl ZaloGuiApp {
     pub(super) fn render_chat_workspace(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         self.load_selected_local_history();
         self.maybe_refresh_board_pins();
+        self.maybe_trim_inactive_threads_ram();
         // Responsive breakpoints based on live viewport width
         let screen_rect = ctx.screen_rect();
         let screen_w = screen_rect.width();
@@ -660,6 +661,72 @@ impl ZaloGuiApp {
         if self.contacts_view_open {
             self.render_contacts_page(ctx, pal);
             self.render_profile_popover(ctx, pal);
+        if self.local_pin_picker_open {
+            let mut open = true;
+            egui::Window::new("Chọn người / nhóm vào tab Ghim riêng")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_size(Vec2::new(380.0, 460.0))
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new(
+                            "Chỉ lưu trên máy của bạn — hoàn toàn không ảnh hưởng ghim Zalo gốc.",
+                        )
+                        .size(11.5)
+                        .color(pal.text_secondary),
+                    );
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.local_pin_picker_query)
+                            .hint_text("Tìm tên người hoặc nhóm…")
+                            .desired_width(ui.available_width()),
+                    );
+                    ui.add_space(6.0);
+                    let pq = self.local_pin_picker_query.trim().to_lowercase();
+                    let pq_fold = crate::chat::strip_vn_for_sticker_kw(&pq);
+                    let mut changed = false;
+                    egui::ScrollArea::vertical()
+                        .max_height(340.0)
+                        .show(ui, |ui| {
+                            for t in &self.threads {
+                                if t.id.is_empty() || t.id == "0" {
+                                    continue;
+                                }
+                                if !pq.is_empty()
+                                    && !matches_vn_query(&t.name, &pq, &pq_fold)
+                                    && !t.id.contains(&pq)
+                                {
+                                    continue;
+                                }
+                                let mut checked =
+                                    self.settings.local_pinned_threads.contains(&t.id);
+                                let tag = if t.is_group { "[Nhóm] " } else { "" };
+                                let label = format!("{tag}{}", t.name);
+                                if ui.checkbox(&mut checked, label).changed() {
+                                    if checked {
+                                        if !self.settings.local_pinned_threads.contains(&t.id) {
+                                            self.settings.local_pinned_threads.push(t.id.clone());
+                                        }
+                                    } else {
+                                        self.settings
+                                            .local_pinned_threads
+                                            .retain(|x| x != &t.id);
+                                    }
+                                    changed = true;
+                                }
+                            }
+                        });
+                    if changed {
+                        self.thread_list_cache = None;
+                        self.settings.save();
+                    }
+                });
+            if !open {
+                self.local_pin_picker_open = false;
+            }
+        }
             self.render_wipe_confirm(ctx, pal);
             self.render_logout_confirm(ctx, pal);
             self.render_toast_overlay(ctx, pal);
@@ -678,6 +745,72 @@ impl ZaloGuiApp {
         if self.feed_modal_open {
             self.render_feed_page(ctx, pal);
             self.render_profile_popover(ctx, pal);
+        if self.local_pin_picker_open {
+            let mut open = true;
+            egui::Window::new("Chọn người / nhóm vào tab Ghim riêng")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_size(Vec2::new(380.0, 460.0))
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new(
+                            "Chỉ lưu trên máy của bạn — hoàn toàn không ảnh hưởng ghim Zalo gốc.",
+                        )
+                        .size(11.5)
+                        .color(pal.text_secondary),
+                    );
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.local_pin_picker_query)
+                            .hint_text("Tìm tên người hoặc nhóm…")
+                            .desired_width(ui.available_width()),
+                    );
+                    ui.add_space(6.0);
+                    let pq = self.local_pin_picker_query.trim().to_lowercase();
+                    let pq_fold = crate::chat::strip_vn_for_sticker_kw(&pq);
+                    let mut changed = false;
+                    egui::ScrollArea::vertical()
+                        .max_height(340.0)
+                        .show(ui, |ui| {
+                            for t in &self.threads {
+                                if t.id.is_empty() || t.id == "0" {
+                                    continue;
+                                }
+                                if !pq.is_empty()
+                                    && !matches_vn_query(&t.name, &pq, &pq_fold)
+                                    && !t.id.contains(&pq)
+                                {
+                                    continue;
+                                }
+                                let mut checked =
+                                    self.settings.local_pinned_threads.contains(&t.id);
+                                let tag = if t.is_group { "[Nhóm] " } else { "" };
+                                let label = format!("{tag}{}", t.name);
+                                if ui.checkbox(&mut checked, label).changed() {
+                                    if checked {
+                                        if !self.settings.local_pinned_threads.contains(&t.id) {
+                                            self.settings.local_pinned_threads.push(t.id.clone());
+                                        }
+                                    } else {
+                                        self.settings
+                                            .local_pinned_threads
+                                            .retain(|x| x != &t.id);
+                                    }
+                                    changed = true;
+                                }
+                            }
+                        });
+                    if changed {
+                        self.thread_list_cache = None;
+                        self.settings.save();
+                    }
+                });
+            if !open {
+                self.local_pin_picker_open = false;
+            }
+        }
             self.render_wipe_confirm(ctx, pal);
             self.render_logout_confirm(ctx, pal);
             self.render_toast_overlay(ctx, pal);
@@ -1129,10 +1262,27 @@ impl ZaloGuiApp {
                                 } else {
                                     0
                                 };
+                                let local_pin_unread: usize = self
+                                    .settings
+                                    .local_pinned_threads
+                                    .iter()
+                                    .filter_map(|id| self.unread_counts.get(id))
+                                    .sum();
+                                let local_pin_label = if self.settings.local_pinned_threads.is_empty()
+                                {
+                                    "Ghim".to_string()
+                                } else {
+                                    format!("Ghim ({})", self.settings.local_pinned_threads.len())
+                                };
                                 let tab_defs: Vec<(ThreadFilter, String, usize)> = if split_enabled
                                 {
                                     vec![
                                         (ThreadFilter::All, "Ưu tiên".to_string(), 0),
+                                        (
+                                            ThreadFilter::LocalPinned,
+                                            local_pin_label,
+                                            local_pin_unread,
+                                        ),
                                         (ThreadFilter::Other, "Khác".to_string(), other_unread_cnt),
                                         (ThreadFilter::Direct, "Cá nhân".to_string(), 0),
                                         (ThreadFilter::Groups, group_tab_label, 0),
@@ -1140,6 +1290,11 @@ impl ZaloGuiApp {
                                 } else {
                                     vec![
                                         (ThreadFilter::All, "Tất cả".to_string(), 0),
+                                        (
+                                            ThreadFilter::LocalPinned,
+                                            local_pin_label,
+                                            local_pin_unread,
+                                        ),
                                         (ThreadFilter::Direct, "Cá nhân".to_string(), 0),
                                         (ThreadFilter::Groups, group_tab_label, 0),
                                     ]
@@ -1551,20 +1706,28 @@ impl ZaloGuiApp {
                                 return false;
                             }
                             let is_archived = self.is_thread_archived(&t.id, t.is_group);
-                            let pass_filter = crate::chat::thread_matches_inbox_filter(
-                                self.thread_filter.to_inbox_filter(),
-                                self.settings.split_priority_inbox,
-                                query.is_empty(),
-                                t.is_group,
-                                is_archived,
-                                thread_hidden,
-                            );
+                            let is_local_pinned =
+                                self.settings.local_pinned_threads.contains(&t.id);
+                            let pass_filter = if self.thread_filter == ThreadFilter::LocalPinned {
+                                is_local_pinned
+                            } else {
+                                crate::chat::thread_matches_inbox_filter(
+                                    self.thread_filter.to_inbox_filter(),
+                                    self.settings.split_priority_inbox,
+                                    query.is_empty(),
+                                    t.is_group,
+                                    is_archived,
+                                    thread_hidden,
+                                )
+                            };
                             // Chat Folders (WaveA3): folder active lọc thêm theo rule.
-                            let pass_folder = self.thread_passes_active_folder(t);
-                            let not_hidden = !thread_hidden || !query.is_empty();
+                            let pass_folder = self.thread_filter == ThreadFilter::LocalPinned
+                                || self.thread_passes_active_folder(t);
+                            let not_hidden = !thread_hidden || !query.is_empty() || is_local_pinned;
                             // Like official Zalo: hide contacts that have never had any messages unless
                             // actively searching, explicitly enabled in settings, or currently selected.
-                            let has_messages = !t.messages.is_empty()
+                            let has_messages = is_local_pinned
+                                || !t.messages.is_empty()
                                 || !t.preview.trim().is_empty()
                                 || t.name.contains("Cloud của tôi")
                                 || self.settings.show_all_contacts
@@ -1701,6 +1864,7 @@ impl ZaloGuiApp {
                 #[derive(Clone)]
                 enum ThreadCtxAction {
                     TogglePin(String, bool, bool),
+                    ToggleLocalPin(String, bool),
                     ToggleArchive(String, bool, bool),
                     SetLabel(String, Option<String>),
                     ToggleUnread(String, bool, bool),
@@ -1721,6 +1885,45 @@ impl ZaloGuiApp {
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.add_space(4.0);
+                        if self.thread_filter == ThreadFilter::LocalPinned {
+                            ui.horizontal(|ui| {
+                                ui.add_space(8.0);
+                                let pick_btn = egui::Button::new(
+                                    RichText::new("+ Chọn người / nhóm vào tab Ghim")
+                                        .size(12.0)
+                                        .color(pal.primary)
+                                        .strong(),
+                                )
+                                .fill(pal.primary.linear_multiply(0.10))
+                                .stroke(Stroke::new(1.0, pal.primary.linear_multiply(0.35)))
+                                .rounding(Rounding::same(6.0))
+                                .min_size(Vec2::new((ui.available_width() - 16.0).max(80.0), 28.0));
+                                if ui
+                                    .add(pick_btn)
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    self.local_pin_picker_open = true;
+                                    self.local_pin_picker_query.clear();
+                                }
+                            });
+                            if filtered_indices.is_empty() {
+                                ui.add_space(18.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.label(
+                                        RichText::new("Chưa có ai trong tab Ghim riêng")
+                                            .size(12.5)
+                                            .color(pal.text_muted),
+                                    );
+                                    ui.label(
+                                        RichText::new("Bấm nút trên hoặc chuột phải hội thoại để thêm")
+                                            .size(11.5)
+                                            .color(pal.text_muted),
+                                    );
+                                });
+                            }
+                            ui.add_space(4.0);
+                        }
                         let row_target_w = (ui.available_width() - 14.0).max(44.0);
                         for &i in &filtered_indices {
                             let t = &self.threads[i];
@@ -2184,6 +2387,29 @@ impl ZaloGuiApp {
                                         tid_cl.clone(),
                                         tgroup_cl,
                                         !is_user_pinned,
+                                    ));
+                                    ui.close_menu();
+                                }
+
+                                let is_in_local_pin =
+                                    self.settings.local_pinned_threads.contains(&tid_cl);
+                                let local_pin_menu_label = if is_in_local_pin {
+                                    "Gỡ khỏi tab Ghim riêng"
+                                } else {
+                                    "Thêm vào tab Ghim riêng"
+                                };
+                                if context_menu_item(
+                                    ui,
+                                    Some(lucide::STAR),
+                                    local_pin_menu_label,
+                                    pal,
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    pending_ctx_action = Some(ThreadCtxAction::ToggleLocalPin(
+                                        tid_cl.clone(),
+                                        !is_in_local_pin,
                                     ));
                                     ui.close_menu();
                                 }
@@ -2721,6 +2947,19 @@ impl ZaloGuiApp {
                                     pin,
                                 });
                             }
+                        }
+                        ThreadCtxAction::ToggleLocalPin(tid, add) => {
+                            if add {
+                                if !self.settings.local_pinned_threads.contains(&tid) {
+                                    self.settings.local_pinned_threads.push(tid);
+                                }
+                                self.show_toast("⭐ Đã thêm vào tab Ghim riêng (chỉ lưu trên máy)");
+                            } else {
+                                self.settings.local_pinned_threads.retain(|x| x != &tid);
+                                self.show_toast("Đã gỡ khỏi tab Ghim riêng");
+                            }
+                            self.thread_list_cache = None;
+                            self.settings.save();
                         }
                         ThreadCtxAction::ToggleArchive(tid, is_group, archive) => {
                             let (previous_archived, op_seq) =
@@ -9960,6 +10199,72 @@ impl ZaloGuiApp {
             });
 
         self.render_profile_popover(ctx, pal);
+        if self.local_pin_picker_open {
+            let mut open = true;
+            egui::Window::new("Chọn người / nhóm vào tab Ghim riêng")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_size(Vec2::new(380.0, 460.0))
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new(
+                            "Chỉ lưu trên máy của bạn — hoàn toàn không ảnh hưởng ghim Zalo gốc.",
+                        )
+                        .size(11.5)
+                        .color(pal.text_secondary),
+                    );
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.local_pin_picker_query)
+                            .hint_text("Tìm tên người hoặc nhóm…")
+                            .desired_width(ui.available_width()),
+                    );
+                    ui.add_space(6.0);
+                    let pq = self.local_pin_picker_query.trim().to_lowercase();
+                    let pq_fold = crate::chat::strip_vn_for_sticker_kw(&pq);
+                    let mut changed = false;
+                    egui::ScrollArea::vertical()
+                        .max_height(340.0)
+                        .show(ui, |ui| {
+                            for t in &self.threads {
+                                if t.id.is_empty() || t.id == "0" {
+                                    continue;
+                                }
+                                if !pq.is_empty()
+                                    && !matches_vn_query(&t.name, &pq, &pq_fold)
+                                    && !t.id.contains(&pq)
+                                {
+                                    continue;
+                                }
+                                let mut checked =
+                                    self.settings.local_pinned_threads.contains(&t.id);
+                                let tag = if t.is_group { "[Nhóm] " } else { "" };
+                                let label = format!("{tag}{}", t.name);
+                                if ui.checkbox(&mut checked, label).changed() {
+                                    if checked {
+                                        if !self.settings.local_pinned_threads.contains(&t.id) {
+                                            self.settings.local_pinned_threads.push(t.id.clone());
+                                        }
+                                    } else {
+                                        self.settings
+                                            .local_pinned_threads
+                                            .retain(|x| x != &t.id);
+                                    }
+                                    changed = true;
+                                }
+                            }
+                        });
+                    if changed {
+                        self.thread_list_cache = None;
+                        self.settings.save();
+                    }
+                });
+            if !open {
+                self.local_pin_picker_open = false;
+            }
+        }
         self.render_wipe_confirm(ctx, pal);
         self.render_logout_confirm(ctx, pal);
         self.render_toast_overlay(ctx, pal);
